@@ -84,6 +84,10 @@ function applyFilters(rows, params) {
     } else if (raw.startsWith('in.(') && raw.endsWith(')')) {
       const vals = raw.slice(4, -1).split(',').map(s => s.replace(/^"|"$/g, ''));
       tests.push(r => vals.includes(String(r[key])));
+    } else if (raw.startsWith('like.')) {
+      const pat = raw.slice(5);
+      const re = new RegExp('^' + pat.split(/([*?])/).map(s => (s === '*' ? '.*' : s === '?' ? '.' : s.replace(/[.*+^${}()|[\]\\]/g, '\\$&'))).join('') + '$');
+      tests.push(r => re.test(String(r[key] == null ? '' : r[key])));
     } else {
       throw new Error('mock unsupported filter: ' + key + '=' + raw);
     }
@@ -448,19 +452,51 @@ async function main() {
       return '张三/李四各自隔离；@example.com 被过滤；确认 → 清空 → 重置恢复';
     });
 
-    await test('SRV-09', '普通成员不能管理成员/发起/编辑/置顶/删除任务；可推进自己任务状态但不能改无关任务', async () => {
+    await test('SRV-09', '成员发起：仅涉本人直接发布；涉他人转审批不落库；管理/编辑/置顶仍 403', async () => {
       eq((await api('POST', '/api/member/update', { token: ctx.zhang, body: { member_id: 2, email: 'x@test.local' } })).status, 403, '成员改成员');
       eq((await api('POST', '/api/member/add', { token: ctx.zhang, body: { name: '越权同事' } })).status, 403, '成员加人');
-      eq((await api('POST', '/api/task/add', { token: ctx.zhang, body: { title: '越权任务' } })).status, 403, '成员发起任务');
       eq((await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: 1, title: '篡改' } })).status, 403, '成员编辑任务');
       eq((await api('POST', '/api/task/pin', { token: ctx.zhang, body: { id: 1, pinned: true } })).status, 403, '成员置顶');
+      // 1) 只涉本人 → 直接发布
+      const solo = await api('POST', '/api/task/add', { token: ctx.zhang, headers: { 'Idempotency-Key': 'qa-solo-add-1' }, body: { title: '张三自助任务', owners: [2], nodes: [{ name: '自己的节点', member_id: 2 }] } });
+      eq(solo.status, 200, '成员发起本人任务');
+      ok(solo.data.task_id > 0 && !solo.data.pending, '本人任务直接发布并返回 task_id');
+      ctx.zhangSolo = solo.data.task_id;
+      // 2) 涉及他人 → 转审批，不直接落库
+      const col = await api('POST', '/api/task/add', { token: ctx.zhang, headers: { 'Idempotency-Key': 'qa-appr-add-1' }, body: { title: '张三协作请求', owners: [2], collaborators: [3], nodes: [{ name: '需李四做的节点', member_id: 3 }] } });
+      eq(col.status, 200, '涉及他人可提交');
+      eq(col.data.pending, true, '涉他人转负责人审批');
+      ok(col.data.approval_id, '返回 approval_id');
+      ctx.zhangPublishAppr = col.data.approval_id;
+      ok(!db.tasks.some(t => t.title === '张三协作请求'), '涉他人任务未直接落库');
+      // 3) 状态推进：无关任务仍 403；自己参与的非完结推进允许
       eq((await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: 2, status: 'done' } })).status, 403, '成员改无关任务2状态');
       eq((await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: 1, status: 'review' } })).status, 200, '成员推进自己参与的任务1状态');
       eq(db.tasks.find(t => t.id === 1).status, 'review', '任务1状态已推进');
       eq((await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: 1, status: 'doing' } })).status, 200, '任务1状态恢复');
-      eq((await api('POST', '/api/task/delete', { token: ctx.zhang, body: { id: 1 } })).status, 403, '成员删除任务');
+      // 4) 任务1为协作任务(节点在张三、主办张三)——完结他人可见？任务1 solo 判定：owners=[2] 且节点均为 2 → solo → 直接 done 允许，但保留任务1给后续用例，跳过。
+      // 5) 本人 solo 任务：可直接完结、直接删除
+      eq((await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: ctx.zhangSolo, status: 'done' } })).status, 200, '本人任务可直接完结');
+      eq(db.tasks.find(t => t.id === ctx.zhangSolo).status, 'done', 'solo 任务已 done');
+      const delSolo = await api('POST', '/api/task/delete', { token: ctx.zhang, body: { id: ctx.zhangSolo } });
+      eq(delSolo.status, 200, '本人任务可删除');
+      eq(delSolo.data.pending, undefined, 'solo 删除未转审批');
+      eq(db.tasks.some(t => t.id === ctx.zhangSolo), false, 'solo 任务已删除');
+      // 6) 涉他人任务的删除：主办人提交 → 转审批
+      const delCol = await api('POST', '/api/task/delete', { token: ctx.zhang, body: { id: 3 } });
+      eq(delCol.status, 200, '主办人可对协作任务提交删除');
+      eq(delCol.data.pending, true, '协作任务删除转审批');
+      ok(delCol.data.approval_id, '返回删除申请 id');
+      ctx.zhangDeleteAppr = delCol.data.approval_id;
+      ok(db.tasks.some(t => t.id === 3), '协作任务未被直接删除');
+      // 7) 协作任务完结（非 solo）：主办人 → 转审批
+      const finCol = await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: 3, status: 'done' } });
+      eq(finCol.status, 200, '主办人可提交协作任务完结');
+      eq(finCol.data.pending, true, '协作任务完结转审批');
+      ctx.zhangCompleteAppr = finCol.data.approval_id;
+      eq(db.tasks.find(t => t.id === 3).status, 'todo', '任务3状态未被越权修改');
       ok(db.tasks.some(t => t.id === 1 && t.title === '任务一'), '任务一未被篡改');
-      return '管理写接口全部 403；任务2状态未被越权修改；任务1可由参与者推进/恢复';
+      return 'solo 直接发布/完结/删除；涉他人转审批且不落库；管理写接口 403';
     });
 
     await test('SRV-10', '最后一个负责人保护：不能自降角色或停用自己', async () => {
@@ -704,6 +740,59 @@ async function main() {
       eq(statuses.slice(0, 13).every(x => x === 401), true, '前 13 次仍 401');
       eq(statuses[13], 429, '第 14 次 429');
       return '前 13 次 401，第 14 次 429';
+    });
+
+    await test('SRV-21', '审批闭环：越权拒绝、驳回/批准/撤回、批准后落库与级联清理', async () => {
+      // 可见性与越权
+      const liApps = await api('GET', '/api/approvals', { token: ctx.li });
+      eq(liApps.status, 200, '成员可查自己的申请');
+      ok(!liApps.data.some(a => a.id === ctx.zhangPublishAppr), '成员看不到他人申请');
+      eq((await api('POST', '/api/approval/resolve', { token: ctx.li, body: { id: ctx.zhangPublishAppr, action: 'approve' } })).status, 403, '成员不能审核');
+      eq((await api('POST', '/api/approval/withdraw', { token: ctx.li, body: { id: ctx.zhangDeleteAppr } })).status, 403, '成员不能撤回他人申请');
+      // 无关成员删除任务403；协作人(非主办)提交删除也 403
+      eq((await api('POST', '/api/task/delete', { token: ctx.li, body: { id: 1 } })).status, 403, '无关成员删张三任务403');
+      eq((await api('POST', '/api/task/delete', { token: ctx.li, body: { id: 3 } })).status, 403, '协作人非主办删任务403');
+      // 负责人 bootstrap 带待审批
+      const b = await api('GET', '/api/bootstrap', { token: ctx.boss });
+      const pendIds = b.data.approvals.map(a => a.id);
+      ok(pendIds.includes(ctx.zhangPublishAppr) && pendIds.includes(ctx.zhangDeleteAppr) && pendIds.includes(ctx.zhangCompleteAppr), '负责人看到三条待审批');
+      // 驳回发布：不落库
+      const rej = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: ctx.zhangPublishAppr, action: 'reject', note: '范围太宽' } });
+      eq(rej.status, 200, '驳回成功');
+      eq(rej.data.status, 'rejected', '状态 rejected');
+      ok(!db.tasks.some(t => t.title === '张三协作请求'), '被驳回的发布未落库');
+      // 批准完结：任务3 done
+      const fc = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: ctx.zhangCompleteAppr, action: 'approve' } });
+      eq(fc.status, 200, '批准完结成功');
+      eq(db.tasks.find(t => t.id === 3).status, 'done', '任务3已完结');
+      eq((await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: ctx.zhangCompleteAppr, action: 'approve' } })).status, 409, '已处理申请防重复');
+      // 撤回后不可批准
+      const nw = await api('POST', '/api/task/add', { token: ctx.zhang, headers: { 'Idempotency-Key': 'qa-appr-add-2' }, body: { title: '张三撤回测试', owners: [2], collaborators: [4] } });
+      eq(nw.data.pending, true, '再次提交转审批');
+      eq((await api('POST', '/api/approval/withdraw', { token: ctx.zhang, body: { id: nw.data.approval_id } })).status, 200, '申请人可撤回');
+      eq((await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: nw.data.approval_id, action: 'approve' } })).status, 409, '撤回后不可批准');
+      // 批准删除：级联清理
+      const dl = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: ctx.zhangDeleteAppr, action: 'approve' } });
+      eq(dl.status, 200, '批准删除成功');
+      ok(!db.tasks.some(t => t.id === 3), '任务3已删除');
+      ok(!db.nodes.some(n => n.task_id === 3), '节点已清理');
+      ok(!db.task_members.some(x => x.task_id === 3), '参与人已清理');
+      ok(!db.comments.some(c => c.task_id === 3), '评论已清理');
+      ok(!db.wflog.some(l => l.task_id === 3), '动态已清理');
+      // 批准发布：真实落库且归属申请人
+      const pk = await api('POST', '/api/task/add', { token: ctx.zhang, headers: { 'Idempotency-Key': 'qa-appr-add-3' }, body: { title: '张三协作请求-批准版', owners: [2], collaborators: [3, 4], nodes: [{ name: '李四节点', member_id: 3 }, { name: '王五节点', member_id: 4 }] } });
+      eq(pk.data.pending, true, '发布申请已建');
+      const ap = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: pk.data.approval_id, action: 'approve' } });
+      eq(ap.status, 200, '批准发布成功');
+      ok(ap.data.task_id > 0, '批准返回真实任务 id');
+      const nt = db.tasks.find(t => t.id === ap.data.task_id);
+      ok(nt && nt.ttype === 'collab' && nt.status === 'todo', '任务落库且为协作类型');
+      eq(db.task_members.filter(x => x.task_id === ap.data.task_id && x.is_owner).map(x => x.member_id), [2], '主办人正确');
+      eq(db.task_members.filter(x => x.task_id === ap.data.task_id && !x.is_owner).map(x => x.member_id).sort((a, c) => a - c), [3, 4], '协作人正确');
+      eq(db.nodes.filter(n => n.task_id === ap.data.task_id).length, 2, '节点已创建');
+      const wf = db.wflog.filter(l => l.task_id === ap.data.task_id && String(l.action).indexOf('发起任务') === 0);
+      ok(wf.length === 1 && wf[0].actor === '张三' && String(wf[0].action).includes('审核人'), '动态归属申请人并注明审核人');
+      return '驳回不落库；批准完结/删除/发布生效；撤回防重；级联清理完整';
     });
   } finally {
     child.kill();

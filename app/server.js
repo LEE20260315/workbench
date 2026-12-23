@@ -1,6 +1,7 @@
 // 行政后勤工作台 - 动态服务端 (Node 22, 仅内置模块)
 // 数据: QW Pages 注入的 Supabase (SUPABASE_URL / SUPABASE_ANON_KEY) 经 PostgREST。
 // 权限: 每人登录(姓名+口令)-> HMAC 令牌; 成员只见自己+协作任务, 负责人(董理)见全部。
+// 流程: 人人可发起/删除/完结; 只涉本人直接生效, 涉他人须负责人审批(settings 存申请, 无新表)。
 // 本服务不含 SMTP 凭据: 只算提醒 + 记录; 发信由外部发送器(任意常开电脑上的脚本)完成。
 const http = require('http');
 const fs = require('fs');
@@ -227,6 +228,129 @@ async function canSetPriority(v, taskId) {
   return rows.length > 0;
 }
 
+// ---- 发起/删除/完结 审批 ----
+// 申请记录存 settings（key=approval:<id>，不新增表/列）。kind: publish|delete|complete。
+// 规则：只涉及申请人本人 → 直接生效；涉及其他同事 → 负责人(董理)审批后生效。
+const APPR_PREFIX = 'approval:';
+const APPR_KINDS = ['publish', 'delete', 'complete'];
+const TASK_STATUSES = ['todo', 'doing', 'review', 'done'];
+function parseAppr(raw) {
+  try { const o = JSON.parse(String(raw || '')); return o && typeof o === 'object' && o.id && o.kind ? o : null; } catch { return null; }
+}
+function newApprId() { return 'ap' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex'); }
+async function getApprovals() {
+  let rows = [];
+  try { rows = await getRows('settings', `key=like.${encodeURIComponent(APPR_PREFIX + '*')}&select=key,value`); } catch (e) { return []; }
+  const out = [];
+  for (const r of rows) { const o = parseAppr(r.value); if (o && APPR_KINDS.includes(o.kind)) out.push(o); }
+  return out;
+}
+async function findAppr(id) {
+  if (!/^ap[0-9a-z]{4,40}$/.test(String(id || ''))) return null;
+  const key = APPR_PREFIX + id;
+  const rows = await getRows('settings', `key=eq.${encodeURIComponent(key)}&select=key,value`);
+  if (!rows.length) return null;
+  return { key, raw: rows[0].value, data: parseAppr(rows[0].value) };
+}
+// CAS 更新：仅当 value 仍等于读取时的原值才写入，防止并发双审批。
+async function casAppr(rec, next) {
+  const out = await patch('settings', `key=eq.${encodeURIComponent(rec.key)}&value=eq.${encodeURIComponent(rec.raw)}`, { value: JSON.stringify(next) });
+  return !!(out && out.length);
+}
+async function saveApproval(a) { await post('settings', [{ key: APPR_PREFIX + a.id, value: JSON.stringify(a) }]); }
+async function createTaskApproval(v, kind, t, d) {
+  const a = {
+    id: newApprId(), kind, task_id: t ? +t.id : null,
+    title: t ? t.title : String((d && d.title) || '').slice(0, 200),
+    requester_id: +v.m, requester_name: v.n || '', status: 'pending',
+    created_at: new Date().toISOString(),
+    payload: kind === 'publish' ? d : null,
+  };
+  await saveApproval(a);
+  return a;
+}
+// 删除任务时顺带清理该任务的待处理申请
+async function purgeTaskApprovals(taskId, exceptId) {
+  const all = await getApprovals();
+  for (const a of all) {
+    if (+a.task_id === +taskId && a.status === 'pending' && a.id !== exceptId) {
+      try { await del('settings', `key=eq.${encodeURIComponent(APPR_PREFIX + a.id)}`); } catch (e) {}
+    }
+  }
+}
+function apprPublic(a, withSummary) {
+  const p = {
+    id: a.id, kind: a.kind, task_id: a.task_id || null, title: a.title || '',
+    requester_id: +a.requester_id || null, requester_name: a.requester_name || '',
+    status: a.status, created_at: a.created_at || null,
+    resolved_at: a.resolved_at || null, resolved_by: a.resolved_by || '', note: a.note || '',
+  };
+  if (withSummary && a.kind === 'publish' && a.payload) {
+    const d = a.payload;
+    p.summary = {
+      owners: d.owners || [], collaborators: d.collaborators || [],
+      nodes: (d.nodes || []).map(n => ({ name: n.name, member_id: n.member_id || null })),
+      due_date: d.due_date || null, priority: d.priority || '中', category: d.category || '',
+    };
+  }
+  return p;
+}
+// 任务是否只涉及 me 一人（主办唯一且是本人、无协作人、节点不指派他人）
+function taskSolo(t, me) {
+  return (t.owners || []).length === 1 && +t.owners[0] === +me
+    && !(t.collaborators || []).length
+    && (t.nodes || []).every(n => !n.member_id || +n.member_id === +me);
+}
+// 从请求体构造规范化任务草稿；节点未指派时默认归主办人
+function buildDraft(b, v) {
+  const owners = (Array.isArray(b.owners) ? b.owners : []).map(Number).filter(Boolean);
+  if (!owners.length) owners.push(+v.m);
+  const collaborators = (Array.isArray(b.collaborators) ? b.collaborators : []).map(Number).filter(x => x && !owners.includes(x));
+  const nodes = (Array.isArray(b.nodes) ? b.nodes : [])
+    .filter(n => n && n.name && String(n.name).trim())
+    .map(n => ({ name: String(n.name).trim(), member_id: +n.member_id || owners[0] || null, due_date: n.due_date || b.due_date || null }));
+  const links = (Array.isArray(b.links) ? b.links : [])
+    .map(x => ({ name: String((x && x.name) || '').slice(0, 80), url: String((x && x.url) || '').trim().slice(0, 500) }))
+    .filter(x => x.url && /^https?:\/\//i.test(x.url));
+  return {
+    title: String(b.title).trim(),
+    category: b.category || null,
+    ttype: owners.length + collaborators.length > 1 ? 'collab' : 'independent',
+    status: TASK_STATUSES.includes(b.status) ? b.status : 'todo',
+    priority: PRIORITIES.includes(b.priority) ? b.priority : '中',
+    due_date: b.due_date || null,
+    description: (typeof b.description === 'string' && b.description.trim()) ? b.description.trim() : null,
+    links, owners, collaborators, nodes,
+  };
+}
+function draftInvolvesOthers(d, me) {
+  return d.owners.some(x => +x !== +me) || d.collaborators.length > 0 || d.nodes.some(n => n.member_id && +n.member_id !== +me);
+}
+async function persistDraft(actor, d, actionLabel) {
+  const task = (await post('tasks', [{
+    title: d.title, category: d.category, ttype: d.ttype, status: d.status,
+    priority: d.priority, due_date: d.due_date, description: d.description, links: d.links,
+  }], { prefer: 'return=representation' }))[0];
+  if (!task || !task.id) throw new Error('任务创建失败(未返回 id)');
+  const tm = [];
+  d.owners.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: true }));
+  d.collaborators.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: false }));
+  if (tm.length) await post('task_members', tm, { prefer: 'resolution=merge-duplicates' });
+  const nodes = d.nodes.map(n => ({ task_id: task.id, name: n.name, member_id: n.member_id, due_date: n.due_date, done: false }));
+  if (nodes.length) await post('nodes', nodes);
+  await logActivity(task.id, +actor.m, actor.n, actionLabel || ('发起任务：' + d.title));
+  return task.id;
+}
+async function purgeTask(id) {
+  await del('nodes', `task_id=eq.${id}`);
+  await del('task_members', `task_id=eq.${id}`);
+  await del('comments', `task_id=eq.${id}`);
+  await del('wflog', `task_id=eq.${id}`);
+  await del('tasks', `id=eq.${id}`);
+  try { await releaseTaskLock(id, (await readTaskLock(id) || {}).token); } catch (e) {}
+  await purgeTaskApprovals(id);
+}
+
 async function assemble() {
   const [members, tasks, nodes, tm, cmts, lockRows] = await Promise.all([
     getRows('members', 'active=eq.true&order=id.asc'),
@@ -295,7 +419,10 @@ async function bootstrapFor(v) {
   const allMembers = isBoss ? await getRows('members', 'order=id.asc') : mine.members;
   const members = allMembers.map(m => (isBoss || m.id === +v.m) ? full(m) : brief(m));
   const meRow = mine.members.find(m => m.id === +v.m) || {};
-  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks };
+  const pendings = (await getApprovals()).filter(a => a.status === 'pending' && (isBoss || +a.requester_id === +v.m));
+  pendings.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
+  const approvals = pendings.slice(0, 50).map(a => apprPublic(a, isBoss));
+  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals };
 }
 async function computeReminders(v) {
   const mine = await assemble();
@@ -500,27 +627,43 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && p === '/api/member/add') { if (!isBoss) return json(res, 403, { error: '仅负责人可加人' }); const b = await readBody(req); if (!b.name) return json(res, 400, { error: 'name required' }); const code = b.code || ('CODE' + Math.floor(Math.random() * 1e6)); const m = (await post('members', [{ name: b.name, email: b.email || null, category: b.category || null, color: b.color || '#4f7cff', role: b.role || 'member', wechat_notify: !!b.wechat_notify, code: null, code_hash: hashPwd(code) }], { prefer: 'return=representation' }))[0]; if (!m || !m.id) return json(res, 500, { error: '成员创建失败' }); return json(res, 200, { ...m, code }); }
     if (req.method === 'POST' && p === '/api/task/add') {
-      if (!isBoss) return json(res, 403, { error: '仅负责人可发起/分派工作' });
+      // 人人可发起：只涉本人直接发布；涉及他人转负责人审批；负责人始终直接发布。
       const b = await readBody(req);
       if (!b.title || !String(b.title).trim()) return json(res, 400, { error: '请填写任务标题' });
-      const priority = b.priority || '中';
-      if (!PRIORITIES.includes(priority)) return json(res, 400, { error: '优先级只能是高/中/低' });
+      if (b.priority && !PRIORITIES.includes(b.priority)) return json(res, 400, { error: '优先级只能是高/中/低' });
       const result = await once(idemKey(req, v, p, b), idemTtl(req), async () => {
-        const owners = (Array.isArray(b.owners) ? b.owners : []).map(Number).filter(Boolean);
-        const collab = (Array.isArray(b.collaborators) ? b.collaborators : []).map(Number).filter(x => !owners.includes(x));
-        const ttype = b.ttype || (owners.length + collab.length > 1 ? 'collab' : 'independent');
-        const links = (Array.isArray(b.links) ? b.links : []).map(x => ({ name: String((x && x.name) || '').slice(0, 80), url: String((x && x.url) || '').trim().slice(0, 500) })).filter(x => x.url && /^https?:\/\//i.test(x.url));
-        const task = (await post('tasks', [{ title: String(b.title).trim(), category: b.category || null, ttype, status: b.status || 'todo', priority, due_date: b.due_date || null, description: (typeof b.description === 'string' && b.description.trim()) ? b.description.trim() : null, links }], { prefer: 'return=representation' }))[0];
-        if (!task || !task.id) throw new Error('任务创建失败(未返回 id)');
-        const tm = []; owners.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: true })); collab.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: false }));
-        if (tm.length) await post('task_members', tm, { prefer: 'resolution=merge-duplicates' });
-        const nodes = (Array.isArray(b.nodes) ? b.nodes : []).filter(n => n && n.name && String(n.name).trim())
-          .map(n => ({ task_id: task.id, name: String(n.name).trim(), member_id: n.member_id || owners[0] || null, due_date: n.due_date || b.due_date || null, done: false }));
-        if (nodes.length) await post('nodes', nodes);
-        await logActivity(task.id, +v.m, v.n, '发起任务：' + task.title);
-        return { ok: true, task_id: task.id };
+        const d = buildDraft(b, v);
+        if (isBoss || !draftInvolvesOthers(d, +v.m)) return { ok: true, task_id: await persistDraft(v, d) };
+        const a = await createTaskApproval(v, 'publish', null, d);
+        return { ok: true, pending: true, approval_id: a.id };
       });
       return json(res, 200, result);
+    }
+    if (req.method === 'POST' && p === '/api/task/delete') {
+      // 本人 solo 任务可直接删；涉他人或他人主办 → 主办人提交删除申请，负责人审批。
+      const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少 id' });
+      const acc = await taskAccess(v, id);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      if (!isBoss) {
+        const mine = await assemble();
+        const t = mine.tasks.find(x => +x.id === id);
+        if (!t) return json(res, 404, { error: '任务不存在' });
+        if (!taskSolo(t, +v.m)) {
+          if (!(t.owners || []).includes(+v.m)) return json(res, 403, { error: '只有主办人或负责人可删除任务' });
+          const dup = (await getApprovals()).find(a => a.kind === 'delete' && a.status === 'pending' && +a.task_id === id && +a.requester_id === +v.m);
+          if (dup) return json(res, 200, { ok: true, pending: true, approval_id: dup.id, dup: true });
+          const a = await createTaskApproval(v, 'delete', t);
+          return json(res, 200, { ok: true, pending: true, approval_id: a.id });
+        }
+      }
+      const lk = await beginTaskWrite(v, id, b.lock_token);
+      if (lk.error) return json(res, lk.error.status, lk.error.body);
+      try {
+        await purgeTask(id);
+        return json(res, 200, { ok: true });
+      } finally {
+        if (!lk.external) await lk.release();
+      }
     }
     if (req.method === 'POST' && p === '/api/task/update') {
       if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
@@ -563,21 +706,6 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
       } finally {
         if (saved || !lk.external) await lk.release();
-      }
-    }
-    if (req.method === 'POST' && p === '/api/task/delete') {
-      if (!isBoss) return json(res, 403, { error: '仅负责人可删除' });
-      const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少 id' });
-      const acc = await taskAccess(v, id);
-      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
-      const lk = await beginTaskWrite(v, id, b.lock_token);
-      if (lk.error) return json(res, lk.error.status, lk.error.body);
-      try {
-        await del('nodes', `task_id=eq.${id}`); await del('task_members', `task_id=eq.${id}`); await del('comments', `task_id=eq.${id}`); await del('wflog', `task_id=eq.${id}`); await del('tasks', `id=eq.${id}`);
-        await releaseTaskLock(id, (await readTaskLock(id) || {}).token);
-        return json(res, 200, { ok: true });
-      } finally {
-        if (!lk.external) await lk.release();
       }
     }
     if (req.method === 'POST' && p === '/api/member/update') {
@@ -666,6 +794,19 @@ const server = http.createServer(async (req, res) => {
       if (!id || !['todo', 'doing', 'review', 'done'].includes(st)) return json(res, 400, { error: '参数不正确' });
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      // 完结他人协作中的任务须负责人审批；本人 solo 或负责人可直接完结。推进中状态(待开始/进行中/待验收)不受限。
+      if (st === 'done' && !isBoss) {
+        const mine = await assemble();
+        const t = mine.tasks.find(x => +x.id === id);
+        if (!t) return json(res, 404, { error: '任务不存在' });
+        if (!taskSolo(t, +v.m)) {
+          if (!(t.owners || []).includes(+v.m)) return json(res, 403, { error: '只有主办人或负责人可完结任务' });
+          const dup = (await getApprovals()).find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === id && +a.requester_id === +v.m);
+          if (dup) return json(res, 200, { ok: true, pending: true, approval_id: dup.id, dup: true });
+          const a = await createTaskApproval(v, 'complete', t);
+          return json(res, 200, { ok: true, pending: true, approval_id: a.id });
+        }
+      }
       const lk = await beginTaskWrite(v, id, b.lock_token);
       if (lk.error) return json(res, lk.error.status, lk.error.body);
       try {
@@ -675,6 +816,77 @@ const server = http.createServer(async (req, res) => {
       } finally {
         if (!lk.external) await lk.release();
       }
+    }
+    if (req.method === 'GET' && p === '/api/approvals') {
+      const all = await getApprovals();
+      const scope = isBoss ? all : all.filter(a => +a.requester_id === +v.m);
+      scope.sort((x, y) => ((x.status === 'pending' ? 0 : 1) - (y.status === 'pending' ? 0 : 1)) || String(y.created_at).localeCompare(String(x.created_at)));
+      return json(res, 200, scope.slice(0, 100).map(a => apprPublic(a, isBoss)));
+    }
+    if (req.method === 'POST' && p === '/api/approval/resolve') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可审核' });
+      const b = await readBody(req);
+      const rec = await findAppr(String(b.id || ''));
+      if (!rec || !rec.data) return json(res, 404, { error: '申请不存在' });
+      const a = rec.data;
+      if (a.status !== 'pending') return json(res, 409, { error: '该申请已处理，请刷新查看最新状态' });
+      const stamp = { status: '', note: String(b.note || '').slice(0, 300) || null, resolved_at: new Date().toISOString(), resolved_by: v.n || '' };
+      if (b.action === 'reject') {
+        stamp.status = 'rejected';
+        const done = await casAppr(rec, { ...a, ...stamp });
+        if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
+        return json(res, 200, { ok: true, status: 'rejected' });
+      }
+      if (b.action !== 'approve') return json(res, 400, { error: 'action 只能是 approve/reject' });
+      if (a.kind === 'publish') {
+        const d = a.payload;
+        if (!d || !d.title) return json(res, 409, { error: '申请内容缺失，请驳回后让申请人重新提交' });
+        const task_id = await persistDraft({ m: a.requester_id, n: a.requester_name }, d, '发起任务：' + d.title + '（审核人：' + (v.n || '负责人') + '）');
+        stamp.status = 'approved';
+        stamp.task_id = task_id;
+        const done = await casAppr(rec, { ...a, ...stamp });
+        if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
+        return json(res, 200, { ok: true, status: 'approved', task_id });
+      }
+      const tid = +a.task_id;
+      const exists = tid ? await getRows('tasks', `id=eq.${tid}&select=id`) : [];
+      if (!exists.length) {
+        stamp.status = 'rejected'; stamp.note = '关联任务已不存在';
+        await casAppr(rec, { ...a, ...stamp });
+        return json(res, 409, { error: '关联任务已不存在，申请已关闭' });
+      }
+      if (a.kind === 'delete') {
+        await purgeTask(tid);
+        stamp.status = 'approved';
+        await casAppr(rec, { ...a, ...stamp }); // 记录可能随任务清理，忽略失败
+        return json(res, 200, { ok: true, status: 'approved' });
+      }
+      if (a.kind === 'complete') {
+        const lk = await beginTaskWrite(v, tid, b.lock_token);
+        if (lk.error) return json(res, lk.error.status, lk.error.body);
+        try {
+          await patch('tasks', `id=eq.${tid}`, { status: 'done' });
+          await logActivity(tid, +v.m, v.n, '完结申请获批，任务完结（申请人：' + (a.requester_name || '') + '）');
+        } finally {
+          if (!lk.external) await lk.release();
+        }
+        stamp.status = 'approved';
+        const done = await casAppr(rec, { ...a, ...stamp });
+        if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
+        return json(res, 200, { ok: true, status: 'approved' });
+      }
+      return json(res, 400, { error: '未知申请类型' });
+    }
+    if (req.method === 'POST' && p === '/api/approval/withdraw') {
+      const b = await readBody(req);
+      const rec = await findAppr(String(b.id || ''));
+      if (!rec || !rec.data) return json(res, 404, { error: '申请不存在' });
+      const a = rec.data;
+      if (!isBoss && +a.requester_id !== +v.m) return json(res, 403, { error: '只能撤回本人提交的申请' });
+      if (a.status !== 'pending') return json(res, 409, { error: '该申请已处理，无法撤回' });
+      const done = await casAppr(rec, { ...a, status: 'withdrawn', resolved_at: new Date().toISOString(), resolved_by: v.n || '' });
+      if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
+      return json(res, 200, { ok: true, status: 'withdrawn' });
     }
     if (req.method === 'GET' && p === '/api/activity') {
       const tid = +u.searchParams.get('task_id');

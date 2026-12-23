@@ -493,7 +493,7 @@ def main():
                         filter_ok = page.evaluate("() => DATA.tasks.filter(matchQ).filter(matchF).length") == member_total
                         stale_filter = inherited == "" and filter_ok
                         record("UI-16", "共享浏览器退出后，下一位用户不继承上一位搜索筛选（旧 UX-01）", stale_filter, f"inherited={inherited!r} visible={page.evaluate('() => DATA.tasks.filter(matchQ).filter(matchF).length')} total={member_total}", "medium")
-                        record("UI-17", "普通成员只见自己参与的任务且管理入口隐藏", CREATED_ID in member_ids and 2 not in member_ids and not page.locator("#btnTask").is_visible() and not page.locator("#tabAdmin").is_visible() and not page.locator("#rnAdmin").is_visible(), f"ids={member_ids} btnTask={page.locator('#btnTask').is_visible()} tabAdmin={page.locator('#tabAdmin').is_visible()} rnAdmin={page.locator('#rnAdmin').is_visible()}", "high")
+                        record("UI-17", "普通成员只见自己参与的任务；可发起但管理/审批入口隐藏", CREATED_ID in member_ids and 2 not in member_ids and page.locator("#btnTask").is_visible() and not page.locator("#btnAppr").is_visible() and not page.locator("#tabAdmin").is_visible() and not page.locator("#rnAdmin").is_visible(), f"ids={member_ids} btnTask={page.locator('#btnTask').is_visible()} btnAppr={page.locator('#btnAppr').is_visible()} tabAdmin={page.locator('#tabAdmin').is_visible()} rnAdmin={page.locator('#rnAdmin').is_visible()}", "high")
                         page.locator("#q").fill(TAG)
                         page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)
                         page.locator("#app .task .tt.clkrow").first.click()
@@ -619,6 +619,67 @@ def main():
                 cctx.close()
             except Exception as e:  # noqa: BLE001
                 record("UI-29", "协作人可见任务但优先级调整按钮禁用并有权限提示", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
+
+            # 审批闭环：成员发起(涉他人→待审批 / solo→直接发布) → 负责人 UI 批准
+            a_submit = a_draft = a_direct = a_badge = a_approved = False
+            err_appr = ""
+            try:
+                actx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                ap = actx.new_page()
+                attach(ap, "approval")
+                ap.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                ap.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(ap, "张三", "zhangsan-code")
+                wait_app(ap, "个人视图")
+                close_setup_if_open(ap, "张三-appr")
+                ap.wait_for_timeout(300)
+                # 1) 涉及他人 → 转待审批
+                ap.locator("#btnTask").click()
+                ap.wait_for_selector("#mTask.on", timeout=10000)
+                ap.fill("#t_title", TAG + "_待审批")
+                ap.locator("#t_collab .chip", has_text="李四").locator("input").check()
+                ap.locator("#t_save").click()
+                ap.wait_for_function("() => (DATA.approvals||[]).some(a => a.kind==='publish' && a.title.indexOf('_待审批')>-1)", timeout=15000)
+                a_submit = ap.evaluate("() => DATA.tasks.every(t => t.title.indexOf('_待审批') === -1)")
+                a_draft = ap.locator("#app .task", has_text="⏳").count() >= 1 and "审核中" in ap.locator("#app").inner_text()
+                # 2) 只涉本人 → 直接发布
+                ap.locator("#btnTask").click()
+                ap.wait_for_selector("#mTask.on", timeout=10000)
+                ap.fill("#t_title", TAG + "_自助")
+                ap.locator("#t_save").click()
+                ap.wait_for_function("(tag) => DATA.tasks.some(t => t.title === tag + '_自助')", arg=TAG, timeout=15000)
+                a_direct = True
+                ap.locator("#hd button", has_text="退出").click()
+                ap.wait_for_selector("#login", state="visible", timeout=10000)
+                # 3) 负责人：待审批徽标 → 审批面板 → 批准 → 真实落库
+                login_ui(ap, "董理", "boss-code")
+                wait_app(ap, "负责人视图")
+                close_setup_if_open(ap, "董理-appr")
+                ap.wait_for_timeout(300)
+                badge = ap.locator("#btnAppr").inner_text()
+                a_badge = "待审批" in badge and "（1）" in badge
+                ap.locator("#btnAppr").click()
+                ap.wait_for_selector("#mAppr.on", timeout=10000)
+                card = ap.locator("#apprList .rmt", has_text=TAG + "_待审批")
+                card.locator("button", has_text="批准").first.click()
+                ap.wait_for_function("(tag) => DATA.tasks.some(t => t.title === tag + '_待审批')", arg=TAG, timeout=15000)
+                a_approved = True
+                actx.close()
+            except Exception as e:  # noqa: BLE001
+                err_appr = f"{type(e).__name__}: {str(e)[:300]}"
+            record("UI-32", "成员发起涉他人任务转待审批且不提前落库", a_submit and a_draft, f"pending={a_submit} draft_card={a_draft} {err_appr}", "high")
+            record("UI-33", "成员发起仅涉本人任务直接发布", a_direct, f"direct={a_direct} {err_appr}", "high")
+            record("UI-34", "负责人待审批徽标可见并经审批面板批准后任务真实发布", a_badge and a_approved, f"badge={a_badge} approved={a_approved} {err_appr}", "high")
+            try:
+                bt = api_login(BASE, "董理", "boss-code")
+                if bt:
+                    st_b, boot_b = api(BASE, "/api/bootstrap", token=bt)
+                    if st_b == 200:
+                        for t in boot_b.get("tasks", []):
+                            if str(t.get("title", "")).startswith(TAG):
+                                api(BASE, "/api/task/delete", {"id": t["id"]}, token=bt)
+            except Exception as e:  # noqa: BLE001
+                print("approval cleanup failed:", e)
 
             browser.close()
     finally:

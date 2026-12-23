@@ -346,16 +346,17 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
   <label>口令<input type="password" id="l_code" placeholder="你的口令" autocomplete="current-password"></label>
   <div style="margin-top:18px"><button class="pri" id="l_btn" style="width:100%;padding:11px" onclick="doLogin()">登 录</button></div>
   <div class="err" id="l_err" role="alert" aria-live="polite"></div>
-  <div class="hint" style="text-align:center">成员只看自己的工作和协作任务；负责人董理可看全员</div>
+  <div class="hint" style="text-align:center">人人可发起工作：只涉自己直接发布，涉及他人协作由负责人董理审核批准；负责人可看全员</div>
 </div></div>
 
 <header style="display:none" id="hd">
-  <div class="brand"><span class="logo"><svg class="logo-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.3"/><path d="M8.5 13.2l2.3 2.3 4.7-4.9"/></svg></span><div><h1>行政后勤工作台<span class="ver" id="ver">V1.0 (2026-12-23)</span></h1><div class="sub" id="today"></div></div></div>
+  <div class="brand"><span class="logo"><svg class="logo-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.3"/><path d="M8.5 13.2l2.3 2.3 4.7-4.9"/></svg></span><div><h1>行政后勤工作台<span class="ver" id="ver">V1.1 (2026-12-23)</span></h1><div class="sub" id="today"></div></div></div>
   <div class="bar">
     <span class="who" id="who"></span>
     <button class="ghost" onclick="openReminders()">今日提醒</button>
     <button id="btnAdd" onclick="openMember()" style="display:none">+ 成员</button>
     <button class="ghost" id="btnTask" onclick="openTask()" style="display:none">＋ 发起/分派工作</button>
+    <button class="ghost" id="btnAppr" onclick="openApprovals()" style="display:none">🗂 待审批</button>
     <button class="icon" onclick="openSettings()">⚙ 设置</button>
     <button class="icon" onclick="logout()">⏻ 退出</button>
   </div>
@@ -443,6 +444,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
   <label style="margin-top:16px">附件 / 链接（可选 · 粘贴文档 / 报价 / 照片的网络链接）</label>
   <div id="tLinks"></div>
   <button class="mini ghost" onclick="addLink()">＋ 加一个链接</button>
+  <div class="hint" id="t_apprhint" style="display:none">ℹ️ 只涉及你本人的工作保存后立即发布；主办人、协作参与人或节点指派了其他同事时，将提交负责人董理审核，批准后才发布。</div>
   <div class="err" id="t_msg" role="alert" aria-live="polite" style="text-align:left"></div>
   <div class="conflict" id="t_conflict" hidden>
     <div id="t_conflict_msg" role="status" aria-live="polite"></div>
@@ -456,6 +458,13 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 </div></div>
 
 <div class="modal" id="mDetail" role="dialog" aria-modal="true" aria-labelledby="detailTitle"><div class="box" style="max-width:600px" id="mDetailBox"></div></div>
+
+<div class="modal" id="mAppr" role="dialog" aria-modal="true" aria-labelledby="apprTitle"><div class="box" style="max-width:640px">
+  <button type="button" class="close" aria-label="关闭审批面板" onclick="closeBox('mAppr')">✕ 关闭</button>
+  <h3 id="apprTitle">🗂 审批 · 发布 / 删除 / 完结</h3>
+  <div class="hint">涉及其他同事的「发布、删除、完结」申请在这里处理：批准后生效，驳回后不会发布/删除/完结。</div>
+  <div id="apprList" style="margin-top:14px"><div class="empty">加载中…</div></div>
+</div></div>
 
 <div class="modal" id="mMem" role="dialog" aria-modal="true" aria-labelledby="memTitle"><div class="box" style="max-width:440px">
   <button type="button" class="close" aria-label="关闭添加成员" onclick="closeBox('mMem')">✕</button>
@@ -484,7 +493,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 
 <script>
 let DATA=null,VIEW='people',TOKEN=localStorage.getItem('wb_token')||'',ROLE='',setupShown=false,nid=0,QUERY='',F={owner:'',cat:'',status:''},SORT='pri',ENTER=true;
-const APP_VERSION='V1.0 (2026-12-23)';
+const APP_VERSION='V1.1 (2026-12-23)';
 let BOARD_COLLAPSED={done:true},NODES_OPEN={};
 let TASK_SUBMIT_KEY='',TASK_SUBMIT_BODY='',TASK_SUBMITTING=false;
 let CMT_SUBMIT_KEY='',CMT_SUBMIT_BODY='',CMT_SUBMITTING=false;
@@ -504,8 +513,10 @@ function needLogin(message){try{localStorage.removeItem('wb_token')}catch(e){}TO
 function doLogin(){const name=l_name.value.trim(),code=l_code.value;if(!name){l_err.textContent='请输入姓名';l_name.focus();return}if(!code){l_err.textContent='请输入口令';l_code.focus();return}l_err.textContent='';l_btn.disabled=true;fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,code})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok||d.error){l_err.textContent=d.error||('登录失败 '+r.status);return}TOKEN=d.token;try{localStorage.setItem('wb_token',TOKEN)}catch(e){}ROLE=d.user.role;l_code.value='';enterApp()}).catch(()=>l_err.textContent='网络错误，请重试').finally(()=>{l_btn.disabled=false})}
 function logout(){const t=TOKEN;const finish=()=>{try{localStorage.removeItem('wb_token')}catch(e){}TOKEN='';needLogin()};if(!t){finish();return}fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:'{}'}).then(()=>{},()=>{}).then(finish)}
 function enterApp(){login.style.display='none';hd.style.display='flex';mn.style.display='block';setupShown=false;ENTER=true;load()}
-function syncUI(){const boss=ROLE==='boss';const d=boss?'inline-block':'none';btnAdd.style.display=d;btnTask.style.display=d;tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';if(!boss&&VIEW==='admin')setView('people')}
-function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
+function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-block':'none';btnTask.style.display='inline-block';btnAppr.style.display=boss?'inline-block':'none';tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';if(!boss&&VIEW==='admin')setView('people')}
+function apprCount(){return (DATA&&DATA.approvals||[]).length}
+function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;el.textContent=ROLE==='boss'?('🗂 待审批'+(apprCount()?'（'+apprCount()+'）':'')):'🗂 审批'}
+function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();refreshApprBtn();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
 function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';VIEW=v;ENTER=true;document.querySelectorAll('.tab,.bn,.rn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render()}
 function toggleRail(){const c=document.body.classList.toggle('rail-collapsed');try{localStorage.setItem('wb_rail_collapsed',c?'1':'0')}catch(e){}const b=document.querySelector('.railfold');if(b)b.setAttribute('title',c?'展开筛选面板':'收起筛选面板')}
 function navKey(e,v){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();setView(v,e.currentTarget)}}
@@ -536,7 +547,8 @@ function renderPeople(members,tasks,td){
     const pg=myN.length?Math.round(myN.filter(n=>n.done).length/myN.length*100):0;
     h+=`<div class="card"><div class="mhead"><div class="avatar" style="background:${m.color}">${esc((m.name||'')[0])}</div><div><div class="mname">${esc(m.name)} ${m.role==='boss'?'<span class="tag">负责人</span>':''}</div><div class="mcat">${esc(m.category||'')}</div></div></div>`;
     h+=`<div class="stats"><div><b>${undone}</b><span>待办</span></div><div><b style="color:${ov?'var(--over)':'inherit'}">${ov}</b><span>逾期</span></div><div><b>${pg}%</b><span>完成度</span></div></div><div class="bar2"><i style="width:${pg}%"></i></div>`;
-    if(!myT.length)h+='<div class="empty">暂无任务</div>';
+    if(m.id===DATA.me)h+=draftCards();
+    if(!myT.length&&!publishDrafts().length)h+='<div class="empty">暂无任务</div>';
     myT.forEach(t=>{const ns=t.nodes.filter(n=>n.member_id===m.id);
       if(ns.length)h+=taskBlock(t,ns,td);
       else h+=taskBlock(t,t.nodes,td,(t.owners||[]).includes(m.id)?'主办':'协作');
@@ -551,12 +563,13 @@ function renderBoard(tasks,td){
     const list=tasks.filter(t=>t.status===col);
     const collapsed=!!BOARD_COLLAPSED[col];
     h+=`<div class="card ${collapsed?'col-collapsed':''}" style="margin-bottom:16px"><div class="colhd" role="button" tabindex="0" data-col="${col}" aria-expanded="${!collapsed}" aria-label="${S[col]}（${list.length} 项），点击${collapsed?'展开':'收起'}" onclick="toggleColumn('${col}')" onkeydown="colKey(event,'${col}')"><span class="pill ${col==='done'?'p-done':col==='todo'?'p-soon':'p-today'}">${S[col]}</span><em>（${list.length}）</em><span class="foldchev">▾</span></div><div class="col-body ${collapsed?'collapsed':''}" ${collapsed?'inert aria-hidden="true"':''}><div class="col-inner">`;
-    if(!list.length)h+='<div class="empty">无</div>';
+    if(col==='todo')h+=draftCards();
+    if(!list.length&&!draftCount(col))h+='<div class="empty">无</div>';
     list.forEach(t=>{
       const tg=dueTag(t.due_date,td);
       const pinBtn=ROLE==='boss'?`<button type="button" class="pinbtn ${t.pinned?'on':''}" title="${t.pinned?'取消置顶':'置顶到本列最前'}" aria-label="${t.pinned?'取消置顶':'置顶到本列最前'}" onclick="event.stopPropagation();togglePin(${t.id},${!t.pinned})">${t.pinned?'★':'☆'}</button>`:'';
       const open=nodeOpenState(t.id,false);const ndone=t.nodes.filter(n=>n.done).length;
-      h+=`<div class="task ${t.pinned?'pinned':''}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t.comment_count)}<span class="chev">›</span></span><span>${lockPill(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span> `:''}<span class="pill pill-nt">${t.ttype==='collab'?'协作':'独立'}</span></span></div><span class="task-actions">${pinBtn}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${t.nodes.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},false)"><span class="foldchev">▾</span>节点 ${ndone}/${t.nodes.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,td)).join(''):'<li class="node-empty">暂无节点 · 待细化分工</li>'}</ul></div></div>`
+      h+=`<div class="task ${t.pinned?'pinned':''}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t.comment_count)}<span class="chev">›</span></span><span>${lockPill(t)}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span> `:''}<span class="pill pill-nt">${t.ttype==='collab'?'协作':'独立'}</span></span></div><span class="task-actions">${pinBtn}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${t.nodes.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},false)"><span class="foldchev">▾</span>节点 ${ndone}/${t.nodes.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,td)).join(''):'<li class="node-empty">暂无节点 · 待细化分工</li>'}</ul></div></div>`
     });
     h+='</div></div></div>';
   });
@@ -576,11 +589,56 @@ function renderAdmin(list){
   DATA.members.forEach(m=>{const noE=!m.email||/@example\.com$/i.test(m.email);const off=m.active===false;h+=`<div class="amember"${off?' style="opacity:.8"':''}><div class="avatar" style="width:34px;height:34px;font-size:15px;background:${m.color}">${esc((m.name||'')[0])}</div><div class="info"><b>${esc(m.name)}</b> ${m.role==='boss'?'<span class="tag">负责人</span>':''}${off?'<span class="tag">已停用</span>':''}<div class="meta" style="font-size:12px;color:var(--mut)">${esc(m.category||'')} · ${noE?'<span style="color:var(--over)">邮箱未设置</span>':esc(m.email)}</div></div>${off?`<button class="mini ghost" onclick="reactivateMember(${m.id})">恢复启用</button>`:''}<button class="mini" onclick="openMemEdit(${m.id})">编辑</button></div>`});
   app.innerHTML=h;
 }
-function taskBlock(t,ns,td,role){const tg=dueTag(t.due_date,td);const rp=role?`<span class="pill p-role">${role}</span>`:'';const open=nodeOpenState(t.id,true);const ndone=ns.filter(n=>n.done).length;const body=ns.length?ns.map(n=>nodeRow(n,td)).join(''):'<li class="node-empty">该任务暂无具体节点 · 待细化分工</li>';return `<div class="task"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t.comment_count)}<span class="chev">›</span></span><span>${lockPill(t)}${rp}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</span></div><span class="task-actions"><button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${ns.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},true)"><span class="foldchev">▾</span>节点 ${ndone}/${ns.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${body}</ul></div></div>`}
+function taskBlock(t,ns,td,role){const tg=dueTag(t.due_date,td);const rp=role?`<span class="pill p-role">${role}</span>`:'';const open=nodeOpenState(t.id,true);const ndone=ns.filter(n=>n.done).length;const body=ns.length?ns.map(n=>nodeRow(n,td)).join(''):'<li class="node-empty">该任务暂无具体节点 · 待细化分工</li>';return `<div class="task"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t.comment_count)}<span class="chev">›</span></span><span>${lockPill(t)}${rp}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</span></div><span class="task-actions"><button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${ns.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},true)"><span class="foldchev">▾</span>节点 ${ndone}/${ns.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${body}</ul></div></div>`}
 function rowKey(e,id){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(id)}}
 function nodeRow(n,td){const tg=!n.done?dueTag(n.due_date,td):null;const mine=(ROLE==='boss'||n.member_id===DATA.me);
   return `<li class="node ${n.done?'done':''} ${mine?'':'lock'}"><input type="checkbox" aria-label="完成节点：${esc(n.name)}" ${n.done?'checked':''} ${mine?'':'disabled'} onchange="toggle(${n.id},this.checked)"><span>${esc(n.name)}</span><span class="tag">${esc(mName(n.member_id))}</span>${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</li>`}
 function toggle(id,done){api('/api/node/toggle',{method:'POST',body:JSON.stringify({id,done})}).then(()=>load(true)).catch(e=>alert(e.message))}
+// ---- 发起/删除/完结 审批 ----
+const APPR_KIND={publish:'发布申请',delete:'删除申请',complete:'完结申请'};
+function publishDrafts(){return ((DATA&&DATA.approvals)||[]).filter(a=>a.kind==='publish')}
+function draftCount(col){return col==='todo'?publishDrafts().length:0}
+function draftCards(){let h='';publishDrafts().forEach(a=>{h+=draftCard(a)});return h}
+function draftCard(a){
+  const s=a.summary||{};const mine=+a.requester_id===DATA.me;
+  const who=(s.owners||[]).map(mName).filter(Boolean).join('、')||esc(a.requester_name||'—');
+  const coll=(s.collaborators||[]).map(mName).filter(Boolean).join('、');
+  const meta=`申请人 ${esc(a.requester_name||'—')} · 主办 ${who}${coll?' · 协作 '+esc(coll):''} · 节点 ${(s.nodes||[]).length} 个${s.due_date?' · 截止 '+esc(s.due_date):''}`;
+  const acts=`<span class="task-actions">${mine?`<button class="mini ghost" type="button" onclick="withdrawAppr('${a.id}')">撤回</button>`:''}${ROLE==='boss'?` <button class="mini pri" type="button" onclick="openApprovals()">去审批</button>`:''}</span>`;
+  return `<div class="task" style="opacity:.9"><div class="taskhead"><div class="tt"><span class="name">⏳ ${esc(a.title)}</span><span><span class="pill p-today">审核中</span></span></div>${acts}</div><div style="font-size:12px;color:var(--mut);margin-top:6px">${meta}</div></div>`;
+}
+function pendingBadgeFor(t){
+  const ps=((DATA&&DATA.approvals)||[]).filter(a=>+a.task_id===+t.id&&a.kind!=='publish');
+  return ps.map(a=>`<span class="pill p-today" title="申请人 ${esc(a.requester_name||'')} 的${a.kind==='delete'?'删除':'完结'}申请，待负责人审批">${a.kind==='delete'?'删除审核中':'完结审核中'}</span>`).join('');
+}
+function openApprovals(){openBox('mAppr');apprList.innerHTML='<div class="empty">加载中…</div>';api('/api/approvals').then(rows=>{apprList.innerHTML=renderApprovals(rows)}).catch(e=>{apprList.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
+function renderApprovals(rows){
+  const pend=(rows||[]).filter(a=>a.status==='pending'),done=(rows||[]).filter(a=>a.status!=='pending');
+  let h='';
+  if(!pend.length)h+='<div class="empty">当前没有待处理申请 🎉</div>';
+  pend.forEach(a=>{h+=apprCard(a,true)});
+  if(done.length){h+='<div class="dsec" style="margin-top:18px">近期已处理</div>';done.slice(0,20).forEach(a=>{h+=apprCard(a,false)})}
+  return h;
+}
+function apprCard(a,active){
+  const stMap={pending:'<span class="pill p-today">待审批</span>',approved:'<span class="pill p-done">已批准</span>',rejected:'<span class="pill p-over">已驳回</span>',withdrawn:'<span class="pill pill-nt">已撤回</span>'};
+  const sm=a.kind==='publish'&&a.summary?`<div style="font-size:12px;color:var(--mut);margin-top:4px">主办 ${(a.summary.owners||[]).map(mName).filter(Boolean).join('、')||'—'}${(a.summary.collaborators||[]).length?' · 协作 '+(a.summary.collaborators||[]).map(mName).filter(Boolean).join('、'):''} · 节点 ${(a.summary.nodes||[]).length} 个${a.summary.due_date?' · 截止 '+esc(a.summary.due_date):''}${a.summary.category?' · '+esc(a.summary.category):''}</div>`:'';
+  const target=a.kind!=='publish'&&a.task_id?` · 任务 #${a.task_id}`:'';
+  const mine=+a.requester_id===DATA.me;
+  let btns='';
+  if(active){
+    if(ROLE==='boss')btns+=`<button class="mini pri" type="button" onclick="resolveAppr('${a.id}','approve',this)">批准</button><button class="mini danger" type="button" onclick="resolveAppr('${a.id}','reject',this)">驳回</button>`;
+    if(mine)btns+=` <button class="mini ghost" type="button" onclick="withdrawAppr('${a.id}')">撤回</button>`;
+  }
+  return `<div class="rmt"><h4><span class="tag" style="margin:0 6px 0 0">${APPR_KIND[a.kind]||esc(a.kind)}</span>${esc(a.title)} ${stMap[a.status]||esc(a.status||'')}</h4><div style="font-size:12px;color:var(--mut)">申请人 ${esc(a.requester_name||'—')} · ${fmtTime(a.created_at)}${target}</div>${sm}${a.note?`<pre style="margin-top:6px">备注：${esc(a.note)}</pre>`:''}${a.resolved_by&&a.status!=='pending'?`<div style="font-size:11.5px;color:var(--mut);margin-top:4px">${esc(a.resolved_by)} · ${fmtTime(a.resolved_at)}</div>`:''}${btns?`<div style="margin-top:10px;display:flex;gap:8px">${btns}</div>`:''}</div>`;
+}
+function resolveAppr(id,action,btn){
+  let note='';
+  if(action==='reject'){const x=prompt('驳回原因（可留空，申请人可见）');if(x===null)return;note=x;}
+  if(btn)btn.disabled=true;
+  api('/api/approval/resolve',{method:'POST',body:JSON.stringify({id,action,note})}).then(()=>load()).then(()=>{if(document.getElementById('mAppr').classList.contains('on'))openApprovals()}).catch(e=>{alert(e.message);if(btn)btn.disabled=false});
+}
+function withdrawAppr(id){if(!confirm('撤回这条申请？'))return;api('/api/approval/withdraw',{method:'POST',body:JSON.stringify({id})}).then(()=>load()).then(()=>{if(document.getElementById('mAppr').classList.contains('on'))openApprovals()}).catch(e=>alert(e.message))}
 function onSearch(v){QUERY=v.trim();saveFilters();render()}
 function clearSearch(){QUERY='';const el=document.getElementById('q');if(el)el.value='';F={owner:'',cat:'',status:''};SORT='pri';saveFilters();render()}
 function togglePin(id,pinned){api('/api/task/pin',{method:'POST',body:JSON.stringify({id,pinned})}).then(()=>load(true)).catch(e=>alert(e.message))}
@@ -628,7 +686,7 @@ function exportCSV(){const rows=(DATA.tasks||[]).filter(matchQ).filter(matchF);
     lines.push([t.id,t.title,t.category||'',t.priority||'',stMap[t.status]||t.status,owners,t.start_date||'',t.due_date||'',t.nodes.length,dn,(t.nodes.length?Math.round(dn/t.nodes.length*100):0),(t.pinned?'是':''),(t.description||''),String(t.created_at||'').slice(0,10)].map(q).join(','));});
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='行政后勤任务_'+(DATA.today||'')+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1500);}
-function advanceStatus(id,status){api('/api/task/status',{method:'POST',body:JSON.stringify({id,status})}).then(()=>load(true)).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message));}
+function advanceStatus(id,status){api('/api/task/status',{method:'POST',body:JSON.stringify({id,status})}).then(d=>{if(d&&d.pending)alert('该任务涉及其他协作人，已提交「完结」申请，待负责人董理审核批准后生效。');return load(true)}).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message));}
 let PRIORITY_BUSY=false;
 function setPriority(id,p){if(PRIORITY_BUSY)return;const t=DATA.tasks.find(x=>x.id===id);if(!t||(t.priority||'中')===p)return;PRIORITY_BUSY=true;api('/api/task/priority',{method:'POST',body:JSON.stringify({id,priority:p})}).then(()=>load(true)).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message||'调整失败')).finally(()=>{PRIORITY_BUSY=false});}
 function stopTaskLock(){if(TASK_LOCK_TIMER){clearInterval(TASK_LOCK_TIMER);TASK_LOCK_TIMER=null;}TASK_LOCK=null;TASK_LOCK_EXPIRES_AT=0;TASK_LOCK_HEARTBEATING=false;TASK_LOCK_LAST_HEARTBEAT=0;}
@@ -678,7 +736,7 @@ function openDetail(id){const t=DATA.tasks.find(x=>x.id===id);if(!t)return;
   h+='<div class="cmtadd"><input id="cmtInput" class="cmtin" maxlength="5000" aria-label="补充说明或沟通内容" placeholder="补充说明 / 沟通这条事项（回车发送）"><button id="cmtSend" class="mini pri" onclick="addComment('+t.id+')">发送</button></div>';
   h+='<div id="cmtList" class="cmtlist" aria-live="polite"><div class="ddesc-empty">加载…</div></div>';
   h+='<div class="dsec">动态记录</div><div id="actList" class="actlist"><div class="ddesc-empty">加载…</div></div>';
-  h+=`<div class="dfoot">${(ROLE==='boss'||isParticipant(t))&&NEXT[t.status]?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${ROLE==='boss'?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}<button class="ghost" onclick="closeBox('mDetail')">关闭</button></div>`;
+  h+=`<div class="dfoot">${(ROLE==='boss'||isParticipant(t))&&NEXT[t.status]?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${ROLE==='boss'?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${(ROLE==='boss'||(t.owners||[]).includes(DATA.me))?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}<button class="ghost" onclick="closeBox('mDetail')">关闭</button></div>`;
   document.getElementById('mDetailBox').innerHTML=h;openBox('mDetail');loadComments(t.id);loadActivity(t.id);
   var _ci=document.getElementById('cmtInput');if(_ci)_ci.onkeydown=function(e){if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();addComment(t.id);}};
 }
@@ -747,8 +805,9 @@ function buildTaskForm(t,id){
   if(t){const owner=t.owners[0]||(ms[0]&&ms[0].id);const knownCollab=new Set([...(t.collaborators||[]),...(t.owners||[]).slice(1)]);mtTitle.textContent='编辑任务';t_id.value=id;t_title.value=t.title;t_cat.value=t.category||'其他';t_pri.value=t.priority||'中';t_st.value=t.status;t_due.value=t.due_date||'';t_owner.value=owner;
     t_collab.querySelectorAll('input').forEach(i=>{const v=+i.value;if(v!==+owner&&knownCollab.has(v)){i.checked=true;i.closest('.chip').classList.add('on')}});
     tNodes.innerHTML=t.nodes.map(n=>nodeRowForm(n,ms)).join('');t_desc.value=t.description||'';tLinks.innerHTML=(t.links||[]).map(linkRowForm).join('');
-  }else{mtTitle.textContent='发起 / 分派工作';t_id.value='';t_title.value='';t_cat.value='后勤';t_pri.value='中';t_st.value='todo';t_due.value=addday(DATA.today,3);if(ms[0])t_owner.value=ms[0].id;tNodes.innerHTML='';t_desc.value='';tLinks.innerHTML='';}
-  const sb=document.getElementById('t_save');if(sb){sb.disabled=TASK_LOCK_LOST;sb.textContent='保存并分派'}
+  }else{const bossF=ROLE==='boss';mtTitle.textContent=bossF?'发起 / 分派工作':'发起工作';t_id.value='';t_title.value='';t_cat.value='后勤';t_pri.value='中';t_st.value='todo';t_due.value=addday(DATA.today,3);if(bossF){if(ms[0])t_owner.value=ms[0].id}else{if(ms.some(m=>m.id===DATA.me))t_owner.value=DATA.me;else if(ms[0])t_owner.value=ms[0].id}tNodes.innerHTML='';t_desc.value='';tLinks.innerHTML='';}
+  try{const ah=document.getElementById('t_apprhint');if(ah)ah.style.display=ROLE==='boss'?'none':'block'}catch(e){}
+  const sb=document.getElementById('t_save');if(sb){sb.disabled=TASK_LOCK_LOST;sb.textContent=ROLE==='boss'?'保存并分派':'提交发布'}
   openBox('mTask');
 }
 function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();if(!title){t_msg.textContent='请填写任务标题';return}
@@ -762,8 +821,8 @@ function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();i
   if(isEdit){if(!TASK_LOCK||TASK_LOCK_LOST||TASK_LOCK.task_id!==isEdit){markTaskLockLost(new Error('编辑权已失效'));return}body.id=isEdit;body.node_delete=(t_ndel.value?t_ndel.value.split(','):[]).map(Number).filter(Boolean);body.lock_token=TASK_LOCK.token}
   const payload=JSON.stringify(body);if(TASK_SUBMIT_BODY!==payload){TASK_SUBMIT_BODY=payload;TASK_SUBMIT_KEY=newKey()}
   const key=TASK_SUBMIT_KEY;TASK_SUBMITTING=true;const sb=document.getElementById('t_save');if(sb){sb.disabled=true;sb.textContent='保存中…'}
-  api(isEdit?'/api/task/update':'/api/task/add',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(()=>{clearTaskLock();TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';closeBox('mTask');load()}).catch(e=>{if(e.code==='LOCK_LOST'||e.code==='LOCKED')markTaskLockLost(e);else t_msg.textContent='失败：'+e.message}).finally(()=>{TASK_SUBMITTING=false;const b=document.getElementById('t_save');if(b){b.disabled=TASK_LOCK_LOST;b.textContent='保存并分派'}})}
-function delTask(id,btn){if(!confirm('确定删除该任务及其所有节点？此操作不可撤销。'))return;if(btn)btn.disabled=true;api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(()=>load()).catch(e=>{if(btn)btn.disabled=false;alert(e.message)})}
+  api(isEdit?'/api/task/update':'/api/task/add',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(d=>{clearTaskLock();TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';closeBox('mTask');if(d&&d.pending)alert('该工作涉及其他同事，已提交发布申请，待负责人董理审核批准后自动发布。');load()}).catch(e=>{if(e.code==='LOCK_LOST'||e.code==='LOCKED')markTaskLockLost(e);else t_msg.textContent='失败：'+e.message}).finally(()=>{TASK_SUBMITTING=false;const b=document.getElementById('t_save');if(b){b.disabled=TASK_LOCK_LOST;b.textContent='保存并分派'}})}
+function delTask(id,btn){if(!confirm(ROLE==='boss'?'确定删除该任务及其所有节点？此操作不可撤销。':'确定删除该任务及其所有节点？若任务涉及其他同事，将转为提交删除申请，负责人批准后生效。'))return;if(btn)btn.disabled=true;api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(d=>{if(d&&d.pending)alert('该任务涉及其他协作人，已提交删除申请，待负责人董理审核批准后生效。');return load()}).catch(e=>{if(btn)btn.disabled=false;alert(e.message)})}
 
 let remCache=[];
 function openReminders(){openBox('mRem');rlist.innerHTML='<div class="empty">计算中…</div>';remActions.style.display='none';api('/api/reminders/preview').then(d=>{remCache=d.items||[];if(!remCache.length){rlist.innerHTML='<div class="empty">今天没有需要提醒的事项 🎉</div>';return}rlist.innerHTML=remCache.map(i=>`<div class="rmt"><h4>${esc(i.name)} <span class="tag">${i.email?esc(i.email):'未填邮箱'}</span>${i.wechat_notify?'<span class="tag">+微信</span>':''}</h4><pre>${esc(i.content)}</pre></div>`).join('');remActions.style.display=ROLE==='boss'?'flex':'none'}).catch(e=>{rlist.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
