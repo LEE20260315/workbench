@@ -583,14 +583,90 @@ async function main() {
     });
 
     await test('SRV-16', '任务编辑（负责人）：标题去首尾空格、优先级更新；普通成员仍被拒', async () => {
-      const r = await api('POST', '/api/task/update', { token: ctx.boss, body: { id: 4, title: '  任务四-已编辑  ', priority: '极高' } });
+      const r = await api('POST', '/api/task/update', { token: ctx.boss, body: { id: 4, title: '  任务四-已编辑  ', priority: '高' } });
       eq(r.status, 200, '负责人编辑任务四');
       const b = await api('GET', '/api/bootstrap', { token: ctx.boss });
       const t = b.data.tasks.find(x => x.id === 4);
       eq(t.title, '任务四-已编辑', '标题 trim');
-      eq(t.priority, '极高', '优先级更新');
-      eq(db.tasks.find(x => x.id === 4).priority, '极高', '已持久化');
+      eq(t.priority, '高', '优先级更新');
+      eq(db.tasks.find(x => x.id === 4).priority, '高', '已持久化');
       return '标题 trim、优先级持久化';
+    });
+
+    await test('SRV-19', '主办/协作拆分：owners 只含主办，协作人独立返回；优先级仅主办人或负责人可改', async () => {
+      const b = await api('GET', '/api/bootstrap', { token: ctx.boss });
+      const t3 = b.data.tasks.find(t => t.id === 3);
+      eq(t3.owners, [2], '任务三 owners 只含主办张三');
+      eq(t3.collaborators, [3], '任务三 collaborators 含李四');
+      const l = await api('GET', '/api/bootstrap', { token: ctx.li });
+      ok(l.data.tasks.some(t => t.id === 3), '协作人李四可见任务三');
+      const liPri = await api('POST', '/api/task/priority', { token: ctx.li, body: { id: 3, priority: '高' } });
+      eq(liPri.status, 403, '协作人不能改优先级');
+      eq(db.tasks.find(t => t.id === 3).priority, '中', '越权后优先级未变');
+      const zPri = await api('POST', '/api/task/priority', { token: ctx.zhang, body: { id: 3, priority: '高' } });
+      eq(zPri.status, 200, '主办张三可改优先级');
+      eq(db.tasks.find(t => t.id === 3).priority, '高', '优先级已写入');
+      const bad = await api('POST', '/api/task/priority', { token: ctx.boss, body: { id: 3, priority: '紧急' } });
+      eq(bad.status, 400, '非法优先级被拒');
+      eq(db.tasks.find(t => t.id === 3).priority, '高', '非法值未落库');
+      const bossPri = await api('POST', '/api/task/priority', { token: ctx.boss, body: { id: 3, priority: '低' } });
+      eq(bossPri.status, 200, '负责人可改优先级');
+      const restore = await api('POST', '/api/task/priority', { token: ctx.boss, body: { id: 3, priority: '中' } });
+      eq(restore.status, 200, '恢复任务三优先级');
+      return '任务三 owners=[2] / collaborators=[3]；协作人 403、主办人 200、非法值 400';
+    });
+
+    await test('SRV-20', '任务编辑软锁：冲突提示、心跳、令牌 fencing、强释与过期', async () => {
+      const w = db.members.find(m => m.id === 4); const oldRole = w.role; w.role = 'boss';
+      try {
+        const wang = await token('王五', 'wangwu-code');
+        const a = await api('POST', '/api/task/lock', { token: ctx.boss, body: { task_id: 1 } });
+        eq(a.status, 200, '负责人获取任务一编辑锁');
+        ok(a.data.token && typeof a.data.expires_at === 'number' && a.data.expires_at > Date.now(), '锁返回 token 与未来时间');
+        const conflict = await api('POST', '/api/task/lock', { token: wang, body: { task_id: 1 } });
+        eq(conflict.status, 423, '另一位负责人抢锁被拒');
+        eq(conflict.data.code, 'LOCKED', '冲突 code');
+        eq(conflict.data.lock.holder_name, '董理', '冲突提示当前编辑人');
+        const hb = await api('POST', '/api/task/lock/heartbeat', { token: ctx.boss, body: { task_id: 1, token: a.data.token } });
+        eq(hb.status, 200, '心跳成功');
+        ok(hb.data.expires_at >= a.data.expires_at, '心跳不缩短过期时间');
+        const bad = await api('POST', '/api/task/update', { token: ctx.boss, body: { id: 1, title: '任务一-锁编辑', priority: '高', lock_token: 'bad-token' } });
+        eq(bad.status, 409, '错误令牌不能编辑');
+        eq(bad.data.code, 'LOCK_LOST', '错误令牌 code');
+        const upd = await api('POST', '/api/task/update', { token: ctx.boss, body: { id: 1, title: '任务一-锁编辑', priority: '高', lock_token: a.data.token } });
+        eq(upd.status, 200, '持有令牌可编辑');
+        const wl = await api('POST', '/api/task/lock', { token: wang, body: { task_id: 1 } });
+        eq(wl.status, 200, '编辑成功后锁已释放，可被他人获取');
+        const tokenB = wl.data.token;
+        const blocked = await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: 1, status: 'review' } });
+        eq(blocked.status, 423, '有人编辑时成员推进状态被锁拒绝');
+        const force = await api('POST', '/api/task/lock/force', { token: ctx.boss, body: { task_id: 1 } });
+        eq(force.status, 200, '负责人可强释');
+        ok(force.data.released && force.data.released.holder_name === '王五', '强释返回原编辑人');
+        const stale = await api('POST', '/api/task/update', { token: wang, body: { id: 1, title: '任务一-旧锁', priority: '高', lock_token: tokenB } });
+        eq(stale.status, 409, '被强释后的旧令牌失效');
+        eq(stale.data.code, 'LOCK_LOST', '旧令牌 code');
+        ok(!db.tasks.some(t => t.title === '任务一-旧锁'), '旧令牌未写入');
+        const c = await api('POST', '/api/task/lock', { token: ctx.boss, body: { task_id: 1 } });
+        eq(c.status, 200, '强释后可重新获取');
+        const restore = await api('POST', '/api/task/update', { token: ctx.boss, body: { id: 1, title: '任务一', priority: '高', lock_token: c.data.token } });
+        eq(restore.status, 200, '恢复任务一标题');
+        const d = await api('POST', '/api/task/lock', { token: ctx.boss, body: { task_id: 4 } });
+        eq(d.status, 200, '获取任务四锁');
+        const lockRow = db.settings.find(s => s.key === 'task_lock:4');
+        ok(lockRow, '锁写入 settings');
+        const lv = JSON.parse(lockRow.value); lv.expires_at = Date.now() - 1000; lockRow.value = JSON.stringify(lv);
+        const e = await api('POST', '/api/task/lock', { token: wang, body: { task_id: 4 } });
+        eq(e.status, 200, '过期锁可被他人接管');
+        const stale2 = await api('POST', '/api/task/update', { token: ctx.boss, body: { id: 4, title: '任务四-已编辑', priority: '高', lock_token: d.data.token } });
+        eq(stale2.status, 409, '过期旧令牌不能编辑');
+        await api('POST', '/api/task/lock/release', { token: wang, body: { task_id: 4, token: e.data.token } });
+        return '冲突 423、心跳 200、错误/被强释/过期令牌 409、旧令牌未落库';
+      } finally {
+        w.role = oldRole;
+        await api('POST', '/api/task/lock/force', { token: ctx.boss, body: { task_id: 1 } });
+        await api('POST', '/api/task/lock/force', { token: ctx.boss, body: { task_id: 4 } });
+      }
     });
 
     await test('SRV-17', '删除任务会清理节点/协作/评论/动态，删除后查询 404 且不留孤儿动态', async () => {

@@ -13,6 +13,9 @@ const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SB_KEY = process.env.SUPABASE_ANON_KEY || '';
 const TOKEN_TTL = 1000 * 60 * 60 * 24 * 30; // 30 天
 const SITE_URL = process.env.PUBLIC_URL || 'https://8u2e7d4y.qwenwork.host';
+const PRIORITIES = ['高', '中', '低'];
+const LOCK_TTL_MS = 3 * 60 * 1000;
+const LOCK_KEY = id => 'task_lock:' + id;
 
 function hdr(extra = {}) {
   return Object.assign({ apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', Accept: 'application/json' }, extra);
@@ -117,24 +120,152 @@ function addDays(s, n) { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.ge
 function diff(a, b) { return Math.round((new Date(a) - new Date(b)) / 86400000); }
 function progressOf(ns) { if (!ns.length) return null; return Math.round(ns.filter(n => n.done).length / ns.length * 100); }
 
+// ---- 任务编辑软锁 ----
+// 锁记录存 settings（不新增表/列）。token 是 fencing token：旧编辑者超时或被强释后，
+// 即使拿着旧表单也不能覆盖新内容。3 分钟无操作由前端不再续期而自然过期。
+function parseLockValue(raw) {
+  try { const o = JSON.parse(String(raw || '')); return o && typeof o === 'object' ? o : null; } catch { return null; }
+}
+function lockActive(lock, now = Date.now()) { return !!(lock && Number.isFinite(+lock.expires_at) && +lock.expires_at > now); }
+function lockSummary(lock) { return lock ? { holder_id: +lock.holder_id, holder_name: lock.holder_name || '', expires_at: +lock.expires_at } : null; }
+async function readLockRows(taskId) {
+  return await getRows('settings', `key=eq.${encodeURIComponent(LOCK_KEY(taskId))}&select=key,value`);
+}
+async function readTaskLock(taskId) {
+  const rows = await readLockRows(taskId); const now = Date.now();
+  const active = rows.map(r => parseLockValue(r.value)).filter(l => lockActive(l, now));
+  if (!active.length) return null;
+  return active.sort((a, b) => +b.expires_at - +a.expires_at)[0];
+}
+async function acquireTaskLock(v, taskId) {
+  const key = LOCK_KEY(taskId);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const now = Date.now();
+    let rows = await readLockRows(taskId);
+    if (!rows.length) {
+      const candidate = { holder_id: +v.m, holder_name: v.n || '', token: crypto.randomBytes(18).toString('hex'), acquired_at: now, expires_at: now + LOCK_TTL_MS };
+      try { await post('settings', [{ key, value: JSON.stringify(candidate) }]); }
+      catch (e) { if (!/409/.test(String(e && e.message))) throw e; }
+      rows = await readLockRows(taskId);
+      if (!rows.length) continue;
+      if (rows.length === 1) {
+        const cur = parseLockValue(rows[0].value);
+        if (cur && cur.token === candidate.token) return { ok: true, lock: cur };
+        if (cur && lockActive(cur, now)) {
+          if (+cur.holder_id === +v.m) return { ok: true, lock: cur, reused: true };
+          return { ok: false, code: 'LOCKED', lock: cur };
+        }
+        continue;
+      }
+    }
+    if (rows.length > 1) {
+      // settings.key 没有唯一约束时可能出现并发重复行：按 acquired_at + token 选唯一胜者，清理败者。
+      const parsed = rows.map(r => ({ row: r, lock: parseLockValue(r.value) })).filter(x => x.lock);
+      const active = parsed.filter(x => lockActive(x.lock, now)).sort((a, b) => (+a.lock.acquired_at || 0) - (+b.lock.acquired_at || 0) || String(a.lock.token).localeCompare(String(b.lock.token)));
+      if (!active.length) { await del('settings', `key=eq.${encodeURIComponent(key)}`); continue; }
+      const winner = active[0];
+      for (const x of parsed) {
+        if (x === winner || x.lock.token === winner.lock.token) continue;
+        try { await del('settings', `key=eq.${encodeURIComponent(key)}&value=eq.${encodeURIComponent(x.row.value)}`); } catch (e) {}
+      }
+      if (+winner.lock.holder_id === +v.m) return { ok: true, lock: winner.lock, reused: true };
+      return { ok: false, code: 'LOCKED', lock: winner.lock };
+    }
+    const row = rows[0]; const old = row.value; const cur = parseLockValue(old);
+    if (cur && lockActive(cur, now)) {
+      if (+cur.holder_id === +v.m) return { ok: true, lock: cur, reused: true };
+      return { ok: false, code: 'LOCKED', lock: cur };
+    }
+    const candidate = { holder_id: +v.m, holder_name: v.n || '', token: crypto.randomBytes(18).toString('hex'), acquired_at: now, expires_at: now + LOCK_TTL_MS };
+    const out = await patch('settings', `key=eq.${encodeURIComponent(key)}&value=eq.${encodeURIComponent(old)}`, { value: JSON.stringify(candidate) });
+    if (out && out.length) return { ok: true, lock: candidate };
+  }
+  return { ok: false, code: 'LOCKED' };
+}
+async function releaseTaskLock(taskId, token) {
+  if (!token) return;
+  const rows = await readLockRows(taskId);
+  for (const r of rows) {
+    const l = parseLockValue(r.value);
+    if (l && l.token === String(token)) {
+      await del('settings', `key=eq.${encodeURIComponent(LOCK_KEY(taskId))}&value=eq.${encodeURIComponent(r.value)}`);
+    }
+  }
+}
+async function heartbeatTaskLock(v, taskId, token) {
+  const rows = await readLockRows(taskId); const now = Date.now();
+  const found = rows.find(r => {
+    const l = parseLockValue(r.value);
+    return l && l.token === String(token) && +l.holder_id === +v.m && lockActive(l, now);
+  });
+  if (!found) return { ok: false, code: 'LOCK_LOST' };
+  const old = parseLockValue(found.value);
+  const next = { ...old, expires_at: now + LOCK_TTL_MS };
+  const out = await patch('settings', `key=eq.${encodeURIComponent(LOCK_KEY(taskId))}&value=eq.${encodeURIComponent(found.value)}`, { value: JSON.stringify(next) });
+  if (!out || !out.length) return { ok: false, code: 'LOCK_LOST' };
+  return { ok: true, lock: next };
+}
+// token 为空时：无锁则临时获取，操作后释放；有别人锁则 423。
+// token 非空时：必须是当前有效锁的持有者；是否在成功后释放由调用方决定。
+async function beginTaskWrite(v, taskId, token) {
+  if (token) {
+    const rows = await readLockRows(taskId); const now = Date.now();
+    const found = rows.find(r => {
+      const l = parseLockValue(r.value);
+      return l && l.token === String(token) && +l.holder_id === +v.m && lockActive(l, now);
+    });
+    if (!found) return { error: { status: 409, body: { error: '编辑权已失效（超时或已被负责人释放），请关闭后重新打开任务', code: 'LOCK_LOST' } } };
+    return { external: true, release: async () => { try { await del('settings', `key=eq.${encodeURIComponent(LOCK_KEY(taskId))}&value=eq.${encodeURIComponent(found.value)}`); } catch (e) {} } };
+  }
+  const got = await acquireTaskLock(v, taskId);
+  if (!got.ok) return { error: { status: 423, body: { error: '该任务正在被 ' + ((got.lock && got.lock.holder_name) || '其他成员') + ' 编辑，请稍后再试', code: 'LOCKED', lock: lockSummary(got.lock) } } };
+  return { external: false, release: async () => { try { await releaseTaskLock(taskId, got.lock.token); } catch (e) {} } };
+}
+async function canSetPriority(v, taskId) {
+  if (v.role === 'boss') return true;
+  const rows = await getRows('task_members', `task_id=eq.${+taskId}&member_id=eq.${+v.m}&is_owner=eq.true&select=member_id`);
+  return rows.length > 0;
+}
+
 async function assemble() {
-  const [members, tasks, nodes, tm, cmts] = await Promise.all([
+  const [members, tasks, nodes, tm, cmts, lockRows] = await Promise.all([
     getRows('members', 'active=eq.true&order=id.asc'),
     getRows('tasks', 'order=due_date.asc.nullslast'),
     getRows('nodes', 'order=due_date.asc'),
     getRows('task_members', 'select=*'),
     getRows('comments', 'select=task_id').catch(() => []),
+    getRows('settings', 'select=key,value').catch(() => []),
   ]);
   const byTask = {}; nodes.forEach(n => (byTask[n.task_id] = byTask[n.task_id] || []).push(n));
-  const owners = {}; tm.forEach(x => (owners[x.task_id] = owners[x.task_id] || []).push(x.member_id));
+  const owners = {}; const collaborators = {};
+  tm.forEach(x => {
+    const bucket = x.is_owner === true ? owners : collaborators;
+    (bucket[x.task_id] = bucket[x.task_id] || []).push(x.member_id);
+  });
   const cc = {}; cmts.forEach(c => (cc[c.task_id] = (cc[c.task_id] || 0) + 1));
-  const full = tasks.map(t => ({ ...t, nodes: byTask[t.id] || [], owners: owners[t.id] || [], progress: progressOf(byTask[t.id] || []), comment_count: cc[t.id] || 0 }));
+  const locks = {}; const now = Date.now();
+  for (const r of lockRows) {
+    const key = String(r.key || '');
+    if (!key.startsWith('task_lock:')) continue;
+    const tid = +key.slice('task_lock:'.length); const l = parseLockValue(r.value);
+    if (!tid || !lockActive(l, now)) continue;
+    if (!locks[tid] || +l.expires_at > +locks[tid].expires_at) locks[tid] = l;
+  }
+  const full = tasks.map(t => ({
+    ...t,
+    nodes: byTask[t.id] || [],
+    owners: owners[t.id] || [],
+    collaborators: collaborators[t.id] || [],
+    lock: locks[t.id] ? lockSummary(locks[t.id]) : null,
+    progress: progressOf(byTask[t.id] || []),
+    comment_count: cc[t.id] || 0,
+  }));
   return { members, tasks: full };
 }
 function filterFor(mine, v) {
   // 负责人看全部; 成员只看自己参与的(负责 或 有我的节点 或 我是协作人)
   if (v.role === 'boss') return mine.tasks;
-  return mine.tasks.filter(t => t.owners.includes(+v.m) || t.nodes.some(n => n.member_id === +v.m));
+  return mine.tasks.filter(t => t.owners.includes(+v.m) || (t.collaborators || []).includes(+v.m) || t.nodes.some(n => n.member_id === +v.m));
 }
 // 任务级授权: 先确认任务存在, 再检查负责人或参与关系(负责/协作/节点成员)。
 async function taskAccess(v, taskId) {
@@ -289,6 +420,46 @@ const server = http.createServer(async (req, res) => {
     if (!v) return json(res, 401, { error: '未登录' });
     const isBoss = v.role === 'boss';
 
+    // 编辑软锁：只有负责人会进入完整任务编辑；主办人改优先级由 priority 接口内部短锁保护。
+    if (req.method === 'POST' && p === '/api/task/lock') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
+      const b = await readBody(req); const id = +b.task_id;
+      if (!id) return json(res, 400, { error: '缺少任务 id' });
+      const acc = await taskAccess(v, id);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      const got = await acquireTaskLock(v, id);
+      if (!got.ok) return json(res, 423, { error: '该任务正在被 ' + ((got.lock && got.lock.holder_name) || '其他成员') + ' 编辑，请稍后再试', code: 'LOCKED', lock: lockSummary(got.lock) });
+      return json(res, 200, { ok: true, token: got.lock.token, lock: lockSummary(got.lock), expires_at: +got.lock.expires_at });
+    }
+    if (req.method === 'POST' && p === '/api/task/lock/heartbeat') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
+      const b = await readBody(req); const id = +b.task_id; const token = String(b.token || '');
+      if (!id || !token) return json(res, 400, { error: '缺少任务 id 或锁 token' });
+      const got = await heartbeatTaskLock(v, id, token);
+      if (!got.ok) return json(res, 409, { error: '编辑权已失效（超时或已被负责人释放），请关闭后重新打开任务', code: 'LOCK_LOST' });
+      return json(res, 200, { ok: true, lock: lockSummary(got.lock), expires_at: +got.lock.expires_at });
+    }
+    if (req.method === 'POST' && p === '/api/task/lock/release') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
+      const b = await readBody(req); const id = +b.task_id; const token = String(b.token || '');
+      if (!id || !token) return json(res, 400, { error: '缺少任务 id 或锁 token' });
+      await releaseTaskLock(id, token);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/task/lock/force') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可释放编辑锁' });
+      const b = await readBody(req); const id = +b.task_id;
+      if (!id) return json(res, 400, { error: '缺少任务 id' });
+      const acc = await taskAccess(v, id);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      const active = await readTaskLock(id);
+      if (active) {
+        await releaseTaskLock(id, active.token);
+        await logActivity(id, +v.m, v.n, '强制释放编辑锁（原编辑人：' + (active.holder_name || '未知') + '）');
+      }
+      return json(res, 200, { ok: true, released: lockSummary(active) });
+    }
+
     if (req.method === 'GET' && p === '/api/bootstrap') return json(res, 200, await bootstrapFor(v));
     if (req.method === 'POST' && p === '/api/me/update') {
       const b = await readBody(req);
@@ -317,21 +488,29 @@ const server = http.createServer(async (req, res) => {
       const nds = await getRows('nodes', `id=eq.${b.id}`);
       if (!nds[0]) return json(res, 404, { error: '节点不存在' });
       if (!isBoss && nds[0].member_id !== +v.m) return json(res, 403, { error: '只能操作自己的节点' });
-      const upd = (await patch('nodes', `id=eq.${b.id}`, { done: !!b.done, done_at: b.done ? new Date().toISOString() : null }))[0];
-      logActivity(nds[0].task_id, +v.m, v.n, (b.done ? '完成节点：' : '重开节点：') + nds[0].name);
-      return json(res, 200, upd);
+      const lk = await beginTaskWrite(v, nds[0].task_id, b.lock_token);
+      if (lk.error) return json(res, lk.error.status, lk.error.body);
+      try {
+        const upd = (await patch('nodes', `id=eq.${b.id}`, { done: !!b.done, done_at: b.done ? new Date().toISOString() : null }))[0];
+        logActivity(nds[0].task_id, +v.m, v.n, (b.done ? '完成节点：' : '重开节点：') + nds[0].name);
+        return json(res, 200, upd);
+      } finally {
+        if (!lk.external) await lk.release();
+      }
     }
     if (req.method === 'POST' && p === '/api/member/add') { if (!isBoss) return json(res, 403, { error: '仅负责人可加人' }); const b = await readBody(req); if (!b.name) return json(res, 400, { error: 'name required' }); const code = b.code || ('CODE' + Math.floor(Math.random() * 1e6)); const m = (await post('members', [{ name: b.name, email: b.email || null, category: b.category || null, color: b.color || '#4f7cff', role: b.role || 'member', wechat_notify: !!b.wechat_notify, code: null, code_hash: hashPwd(code) }], { prefer: 'return=representation' }))[0]; if (!m || !m.id) return json(res, 500, { error: '成员创建失败' }); return json(res, 200, { ...m, code }); }
     if (req.method === 'POST' && p === '/api/task/add') {
       if (!isBoss) return json(res, 403, { error: '仅负责人可发起/分派工作' });
       const b = await readBody(req);
       if (!b.title || !String(b.title).trim()) return json(res, 400, { error: '请填写任务标题' });
+      const priority = b.priority || '中';
+      if (!PRIORITIES.includes(priority)) return json(res, 400, { error: '优先级只能是高/中/低' });
       const result = await once(idemKey(req, v, p, b), idemTtl(req), async () => {
         const owners = (Array.isArray(b.owners) ? b.owners : []).map(Number).filter(Boolean);
         const collab = (Array.isArray(b.collaborators) ? b.collaborators : []).map(Number).filter(x => !owners.includes(x));
         const ttype = b.ttype || (owners.length + collab.length > 1 ? 'collab' : 'independent');
         const links = (Array.isArray(b.links) ? b.links : []).map(x => ({ name: String((x && x.name) || '').slice(0, 80), url: String((x && x.url) || '').trim().slice(0, 500) })).filter(x => x.url && /^https?:\/\//i.test(x.url));
-        const task = (await post('tasks', [{ title: String(b.title).trim(), category: b.category || null, ttype, status: b.status || 'todo', priority: b.priority || '中', due_date: b.due_date || null, description: (typeof b.description === 'string' && b.description.trim()) ? b.description.trim() : null, links }], { prefer: 'return=representation' }))[0];
+        const task = (await post('tasks', [{ title: String(b.title).trim(), category: b.category || null, ttype, status: b.status || 'todo', priority, due_date: b.due_date || null, description: (typeof b.description === 'string' && b.description.trim()) ? b.description.trim() : null, links }], { prefer: 'return=representation' }))[0];
         if (!task || !task.id) throw new Error('任务创建失败(未返回 id)');
         const tm = []; owners.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: true })); collab.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: false }));
         if (tm.length) await post('task_members', tm, { prefer: 'resolution=merge-duplicates' });
@@ -348,6 +527,11 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少任务 id' });
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      if (b.priority && !PRIORITIES.includes(b.priority)) return json(res, 400, { error: '优先级只能是高/中/低' });
+      const lk = await beginTaskWrite(v, id, b.lock_token);
+      if (lk.error) return json(res, lk.error.status, lk.error.body);
+      let saved = false;
+      try {
       const upd = {};
       if (typeof b.title === 'string' && b.title.trim()) upd.title = b.title.trim();
       if (b.category != null) upd.category = b.category;
@@ -375,14 +559,26 @@ const server = http.createServer(async (req, res) => {
         }
       }
       logActivity(id, +v.m, v.n, '编辑任务');
+      saved = true;
       return json(res, 200, { ok: true });
+      } finally {
+        if (saved || !lk.external) await lk.release();
+      }
     }
     if (req.method === 'POST' && p === '/api/task/delete') {
-      if (!isBoss) return json(res, 403, { error: '仅负责人可删除' });      const id = +(await readBody(req)).id; if (!id) return json(res, 400, { error: '缺少 id' });
+      if (!isBoss) return json(res, 403, { error: '仅负责人可删除' });
+      const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少 id' });
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
-      await del('nodes', `task_id=eq.${id}`); await del('task_members', `task_id=eq.${id}`); await del('comments', `task_id=eq.${id}`); await del('wflog', `task_id=eq.${id}`); await del('tasks', `id=eq.${id}`);
-      return json(res, 200, { ok: true });
+      const lk = await beginTaskWrite(v, id, b.lock_token);
+      if (lk.error) return json(res, lk.error.status, lk.error.body);
+      try {
+        await del('nodes', `task_id=eq.${id}`); await del('task_members', `task_id=eq.${id}`); await del('comments', `task_id=eq.${id}`); await del('wflog', `task_id=eq.${id}`); await del('tasks', `id=eq.${id}`);
+        await releaseTaskLock(id, (await readTaskLock(id) || {}).token);
+        return json(res, 200, { ok: true });
+      } finally {
+        if (!lk.external) await lk.release();
+      }
     }
     if (req.method === 'POST' && p === '/api/member/update') {
       if (!isBoss) return json(res, 403, { error: '仅负责人可管理成员' });
@@ -410,9 +606,15 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少任务 id' });
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
-      await patch('tasks', `id=eq.${id}`, { pinned: !!b.pinned });
-      logActivity(id, +v.m, v.n, b.pinned ? '置顶任务' : '取消置顶');
-      return json(res, 200, { ok: true, pinned: !!b.pinned });
+      const lk = await beginTaskWrite(v, id, b.lock_token);
+      if (lk.error) return json(res, lk.error.status, lk.error.body);
+      try {
+        await patch('tasks', `id=eq.${id}`, { pinned: !!b.pinned });
+        logActivity(id, +v.m, v.n, b.pinned ? '置顶任务' : '取消置顶');
+        return json(res, 200, { ok: true, pinned: !!b.pinned });
+      } finally {
+        if (!lk.external) await lk.release();
+      }
     }
     if (req.method === 'GET' && p === '/api/comments') {
       const tid = +u.searchParams.get('task_id'); if (!tid) return json(res, 400, { error: '缺少 task_id' });
@@ -443,14 +645,36 @@ const server = http.createServer(async (req, res) => {
       await del('comments', `id=eq.${cid}`);
       return json(res, 200, { ok: true });
     }
+    if (req.method === 'POST' && p === '/api/task/priority') {
+      const b = await readBody(req); const id = +b.id; const pr = b.priority;
+      if (!id || !PRIORITIES.includes(pr)) return json(res, 400, { error: '参数不正确：优先级只能是高/中/低' });
+      const acc = await taskAccess(v, id);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      if (!(await canSetPriority(v, id))) return json(res, 403, { error: '只有主办人或负责人可以调整优先级' });
+      const lk = await beginTaskWrite(v, id, b.lock_token);
+      if (lk.error) return json(res, lk.error.status, lk.error.body);
+      try {
+        await patch('tasks', `id=eq.${id}`, { priority: pr });
+        logActivity(id, +v.m, v.n, '调整优先级为「' + pr + '」');
+        return json(res, 200, { ok: true, priority: pr });
+      } finally {
+        if (!lk.external) await lk.release();
+      }
+    }
     if (req.method === 'POST' && p === '/api/task/status') {
       const b = await readBody(req); const id = +b.id; const st = b.status;
       if (!id || !['todo', 'doing', 'review', 'done'].includes(st)) return json(res, 400, { error: '参数不正确' });
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
-      await patch('tasks', `id=eq.${id}`, { status: st });
-      logActivity(id, +v.m, v.n, '状态改为「' + st + '」');
-      return json(res, 200, { ok: true, status: st });
+      const lk = await beginTaskWrite(v, id, b.lock_token);
+      if (lk.error) return json(res, lk.error.status, lk.error.body);
+      try {
+        await patch('tasks', `id=eq.${id}`, { status: st });
+        logActivity(id, +v.m, v.n, '状态改为「' + st + '」');
+        return json(res, 200, { ok: true, status: st });
+      } finally {
+        if (!lk.external) await lk.release();
+      }
     }
     if (req.method === 'GET' && p === '/api/activity') {
       const tid = +u.searchParams.get('task_id');

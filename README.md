@@ -45,9 +45,9 @@ tests/      回归 / 端到端 / 并发 / 角色 测试脚本
 
 ## 测试
 ```
-node tests/prelaunch/server_check.js       # 本地服务端回归 18 项（mock DB，不碰线上）
+node tests/prelaunch/server_check.js       # 本地服务端回归 20 项（mock DB，不碰线上）
 $env:PYTHONIOENCODING='utf-8'
-python tests/prelaunch/ui_regression.py    # 本地 Chromium E2E 27 项
+python tests/prelaunch/ui_regression.py    # 本地 Chromium E2E 35 项
 python tests/prelaunch/mail_check.py       # 本地发信器 12 项（假 SMTP，不真实发信）
 python tests/prelaunch/a11y_local.py       # axe 可访问性扫描（需联网取 axe-core）
 ```
@@ -60,4 +60,4 @@ python tests/prelaunch/a11y_local.py       # axe 可访问性扫描（需联网�
 - 附件为“链接式”（http/https 白名单），非真实文件上传。
 
 ## 版本
-页面左上角标题旁有版本角标（当前 v25），用于确认是否加载到最新（配合 Ctrl+F5）。
+页面左上角标题旁有版本角标（当前 v26），用于确认是否加载到最新（配合 Ctrl+F5）。

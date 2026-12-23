@@ -23,6 +23,12 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "qa" / "artifacts"
 ART.mkdir(parents=True, exist_ok=True)
@@ -233,6 +239,118 @@ def main():
                     page.wait_for_timeout(300)
                     record("UI-04", "负责人视图与发起入口可见", page.locator("#btnTask").is_visible() and page.locator("#tabAdmin").is_visible(), f"tasks={page.evaluate('() => DATA.tasks.length')}", "high")
 
+                    # 新功能：优先级文字徽标、默认优先级排序、节点/看板折叠、详情内调优先级
+                    pri_texts = page.locator("#app .pridot").all_inner_texts()
+                    pri_order = page.evaluate("() => sortTasks(DATA.tasks).map(t => t.id)")
+                    record("UI-24", "优先级以文字徽标显示，默认按优先级排序", set(["高", "中", "低"]).issubset(set(pri_texts)) and pri_order[:4] == [1, 3, 2, 4], f"labels={pri_texts} order={pri_order}", "high")
+
+                    t1 = page.locator("#app .task", has_text="任务一").first
+                    people_open = "collapsed" not in (t1.locator(".nodes-wrap").get_attribute("class") or "") and t1.locator(".node", has_text="节点一").is_visible()
+                    people_label = t1.locator('.foldbtn[data-node-task="1"]').inner_text().strip()
+                    t1.locator('.foldbtn[data-node-task="1"]').click()
+                    page.wait_for_timeout(120)
+                    people_collapsed = "collapsed" in (t1.locator(".nodes-wrap").get_attribute("class") or "")
+                    t1.locator('.foldbtn[data-node-task="1"]').click()
+                    page.wait_for_timeout(120)
+                    people_reopened = "collapsed" not in (t1.locator(".nodes-wrap").get_attribute("class") or "") and t1.locator(".node", has_text="节点一").is_visible()
+                    record("UI-25", "人员视图节点默认展开并显示完成进度，点击可收起再展开", people_open and people_reopened and people_collapsed and "节点 0/1" in people_label, f"open={people_open} collapsed={people_collapsed} reopened={people_reopened} label={people_label}", "medium")
+
+                    page.locator('.tab[data-v="board"]').click()
+                    page.wait_for_selector("#app .card", timeout=10000)
+                    b1 = page.locator("#app .task", has_text="任务一").first
+                    board_collapsed = "collapsed" in (b1.locator(".nodes-wrap").get_attribute("class") or "")
+                    board_label = b1.locator('.foldbtn[data-node-task="1"]').inner_text().strip()
+                    b1.locator('.foldbtn[data-node-task="1"]').click()
+                    page.wait_for_timeout(120)
+                    board_open = "collapsed" not in (b1.locator(".nodes-wrap").get_attribute("class") or "") and b1.locator(".node", has_text="节点一").is_visible()
+                    b1.locator('.foldbtn[data-node-task="1"]').click()
+                    page.wait_for_timeout(120)
+                    board_reclosed = "collapsed" in (b1.locator(".nodes-wrap").get_attribute("class") or "")
+                    record("UI-30", "看板任务节点默认收起、显示完成进度且可展开再收起", board_collapsed and board_open and board_reclosed and "节点 0/1" in board_label, f"collapsed={board_collapsed} open={board_open} reclosed={board_reclosed} label={board_label}", "medium")
+                    done_card = page.locator("#app .card", has=page.locator('.colhd[data-col="done"]')).first
+                    done_hd = done_card.locator(".colhd")
+                    done_init = done_hd.get_attribute("aria-expanded") == "false" and "collapsed" in (done_card.locator(".col-body").get_attribute("class") or "")
+                    done_hd.click()
+                    page.wait_for_timeout(120)
+                    done_expanded = done_hd.get_attribute("aria-expanded") == "true"
+                    stored_open = page.evaluate("() => JSON.parse(localStorage.getItem('wb_board_collapsed')||'{}').done === false")
+                    done_hd.click()
+                    page.wait_for_timeout(120)
+                    done_reclosed = done_hd.get_attribute("aria-expanded") == "false"
+                    page.locator('.tab[data-v="people"]').click()
+                    page.wait_for_selector("#app .pridot", timeout=10000)
+                    record("UI-26", "看板已完成列默认收起，点击可展开并记住偏好", done_init and done_expanded and stored_open and done_reclosed, f"init={done_init} expanded={done_expanded} stored={stored_open} reclosed={done_reclosed}", "medium")
+
+                    t1.locator(".tt.clkrow").click()
+                    page.wait_for_selector("#mDetail.on", timeout=10000)
+                    cur_pri = page.locator("#mDetail .pri-opt.on").inner_text().strip()
+                    page.locator("#mDetail .pri-opt", has_text="低").click()
+                    page.wait_for_function("() => { const b=document.querySelector('#mDetail .pri-opt.on'); return DATA.tasks.find(t=>t.id===1).priority==='低' && b && b.textContent.trim()==='低'; }", timeout=10000)
+                    low_ok = page.locator("#mDetail .pri-opt.on").inner_text().strip() == "低"
+                    page.locator("#mDetail .pri-opt", has_text="高").click()
+                    page.wait_for_function("() => { const b=document.querySelector('#mDetail .pri-opt.on'); return DATA.tasks.find(t=>t.id===1).priority==='高' && b && b.textContent.trim()==='高'; }", timeout=10000)
+                    high_ok = page.locator("#mDetail .pri-opt.on").inner_text().strip() == "高"
+                    page.keyboard.press("Escape")
+                    page.wait_for_function("() => !document.getElementById('mDetail').classList.contains('on')", timeout=10000)
+                    record("UI-27", "负责人可在任务详情点击调整优先级并持久化", cur_pri == "高" and low_ok and high_ok, f"initial={cur_pri} low={low_ok} high={high_ok}", "high")
+
+                    boss_token = api_login(BASE, "董理", "boss-code")
+                    st_up, _up = api(BASE, "/api/member/update", {"member_id": 4, "role": "boss"}, token=boss_token)
+                    wang_token = api_login(BASE, "王五", "wangwu-code") if st_up == 200 else None
+                    try:
+                        t1 = page.locator("#app .task", has_text="任务一").first
+                        t1.locator(".tt.clkrow").click()
+                        page.wait_for_selector("#mDetail.on", timeout=10000)
+                        page.locator("#mDetail button", has_text="编辑").click()
+                        page.wait_for_selector("#mTask.on", timeout=10000)
+                        page.wait_for_function("() => typeof TASK_LOCK !== 'undefined' && !!TASK_LOCK && !!TASK_LOCK.token", timeout=10000)
+                        st_c, conflict = api(BASE, "/api/task/lock", {"task_id": 1}, token=wang_token)
+                        lock_ok = st_c == 423 and conflict.get("code") == "LOCKED"
+                        page.keyboard.press("Escape")
+                        page.wait_for_function("() => !document.getElementById('mTask').classList.contains('on')", timeout=10000)
+                        released = False
+                        for _ in range(25):
+                            st_r, lk = api(BASE, "/api/task/lock", {"task_id": 1}, token=wang_token)
+                            if st_r == 200:
+                                released = True
+                                api(BASE, "/api/task/lock/release", {"task_id": 1, "token": lk.get("token")}, token=wang_token)
+                                break
+                            time.sleep(0.2)
+                        record("UI-28", "负责人编辑任务时他人被软锁拒绝，关闭后释放", lock_ok and released, f"promote={st_up} conflict={st_c} code={conflict.get('code')} holder={((conflict.get('lock') or {}).get('holder_name'))} released={released}", "high")
+                    finally:
+                        api(BASE, "/api/task/lock/force", {"task_id": 1}, token=boss_token)
+                        api(BASE, "/api/member/update", {"member_id": 4, "role": "member"}, token=boss_token)
+
+                    # 软锁丢失：保存被拒但草稿保留，可查看最新内容
+                    conflict_visible = draft_kept = latest_ok = False
+                    try:
+                        t1 = page.locator("#app .task", has_text="任务一").first
+                        t1.locator(".tt.clkrow").click()
+                        page.wait_for_selector("#mDetail.on", timeout=10000)
+                        page.locator("#mDetail button", has_text="编辑").click()
+                        page.wait_for_selector("#mTask.on", timeout=10000)
+                        page.wait_for_function("() => typeof TASK_LOCK !== 'undefined' && !!TASK_LOCK && !!TASK_LOCK.token", timeout=10000)
+                        draft_title = "任务一（冲突草稿）"
+                        page.locator("#t_title").fill(draft_title)
+                        draft_text = page.evaluate("() => taskDraftText()")
+                        api(BASE, "/api/task/lock/force", {"task_id": 1}, token=boss_token)
+                        page.locator("#t_save").click()
+                        page.wait_for_function("() => { const b=document.getElementById('t_conflict'); return b && !b.hidden && document.getElementById('t_save').disabled; }", timeout=10000)
+                        conflict_visible = page.locator("#t_conflict").is_visible()
+                        draft_kept = page.locator("#t_title").input_value() == draft_title and draft_title in draft_text
+                        page.locator("#t_conflict button", has_text="查看最新内容").click()
+                        page.wait_for_function("() => { const b=document.getElementById('t_conflict_latest'); return b && !b.hidden && b.textContent.includes('最新内容') && !b.textContent.includes('加载中'); }", timeout=10000)
+                        latest = page.locator("#t_conflict_latest").inner_text()
+                        latest_ok = "任务一" in latest and draft_title not in latest and "节点" in latest
+                        shot(page, "ui_local_lock_conflict.png")
+                    except Exception as e:  # noqa: BLE001
+                        print("conflict test error:", e)
+                    finally:
+                        page.keyboard.press("Escape")
+                        page.wait_for_timeout(300)
+                        api(BASE, "/api/task/lock/force", {"task_id": 1}, token=boss_token)
+                    record("UI-31", "编辑权丢失时保存被拒、草稿保留且可查看最新内容", conflict_visible and draft_kept and latest_ok, f"visible={conflict_visible} draft={draft_kept} latest={latest_ok}", "high")
+
                     # 建任务：负责人 + 协作人张三 + 节点 + 链接 + 说明
                     page.locator("#btnTask").click()
                     page.wait_for_selector("#mTask.on", timeout=10000)
@@ -270,10 +388,11 @@ def main():
                         CREATED_ID = page.evaluate("(title) => DATA.tasks.find(t => t.title === title).id", TITLE)
                         task = page.evaluate("(id) => DATA.tasks.find(t => t.id === id)", CREATED_ID)
                         names = page.evaluate("(ids) => ids.map(id => (DATA.members.find(m => m.id === id) || {}).name || '')", task.get("owners", []))
+                        collab_names = page.evaluate("(ids) => ids.map(id => (DATA.members.find(m => m.id === id) || {}).name || '')", task.get("collaborators", []))
                         member_id = page.evaluate("() => (DATA.members.find(m => m.name === '张三') || {}).id")
                         node = (task.get("nodes") or [{}])[0]
-                        ok_fields = "张三" in names and task.get("ttype") == "collab" and node.get("member_id") == member_id and len(task.get("links") or []) == 1 and bool(task.get("description"))
-                        record("UI-06", "新任务包含协作人、节点、链接和说明", ok_fields, f"id={CREATED_ID} owners={names} ttype={task.get('ttype')} node_member={node.get('member_id')} links={len(task.get('links') or [])}", "high")
+                        ok_fields = "张三" in collab_names and "董理" in names and "张三" not in names and task.get("ttype") == "collab" and node.get("member_id") == member_id and len(task.get("links") or []) == 1 and bool(task.get("description"))
+                        record("UI-06", "新任务包含协作人、节点、链接和说明", ok_fields, f"id={CREATED_ID} owners={names} collaborators={collab_names} ttype={task.get('ttype')} node_member={node.get('member_id')} links={len(task.get('links') or [])}", "high")
 
                         # 搜索 + XSS 字面显示
                         page.locator("#q").fill(TAG)
@@ -469,6 +588,25 @@ def main():
                 mctx.close()
             except Exception as e:  # noqa: BLE001
                 record("MOB-ABORT", "移动端冒烟未异常中止", False, f"{type(e).__name__}: {str(e)[:500]}", "medium")
+
+            # 协作人视角：可见任务，但优先级调整按钮禁用
+            try:
+                cctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                cp = cctx.new_page()
+                attach(cp, "collaborator")
+                cp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                cp.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(cp, "李四", "lisi-code")
+                wait_app(cp, "个人视图")
+                close_setup_if_open(cp, "李四")
+                cp.locator("#app .task", has_text="协作任务三").first.locator(".tt.clkrow").click()
+                cp.wait_for_selector("#mDetail.on", timeout=10000)
+                disabled_n = cp.locator("#mDetail .pri-opt:disabled").count()
+                hint = cp.locator("#mDetail .pri-hint").inner_text().strip()
+                record("UI-29", "协作人可见任务但优先级调整按钮禁用并有权限提示", disabled_n == 3 and "仅主办人或负责人" in hint, f"disabled={disabled_n} hint={hint}", "medium")
+                cctx.close()
+            except Exception as e:  # noqa: BLE001
+                record("UI-29", "协作人可见任务但优先级调整按钮禁用并有权限提示", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
 
             browser.close()
     finally:
