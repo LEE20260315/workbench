@@ -127,16 +127,30 @@ main{padding:26px 22px;max-width:1180px;margin:0 auto}
 .fsel:hover{border-color:#d8d1c2;color:var(--ink)}
 .fsel:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .fsel.on{border-color:var(--accent);color:var(--accent-d);background:#fff}
+.railhead,.railnav,.railopen{display:none}
 @media(min-width:900px){
   main{margin-left:290px;margin-right:auto;padding:24px 26px 44px}
-  .toolbar{position:fixed;left:22px;top:82px;width:248px;flex-direction:column;align-items:stretch;gap:11px;margin:0;padding:18px 16px 16px;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(60,50,35,.14);max-height:calc(100vh - 102px);overflow:auto;z-index:14}
-  .toolbar::before{content:"筛选 · 全局";display:block;font-size:12px;font-weight:700;color:var(--sub);letter-spacing:.03em;margin-bottom:5px}
+  .segmented{display:none}
+  .toolbar{position:fixed;left:22px;top:82px;width:248px;flex-direction:column;align-items:stretch;gap:11px;margin:0;padding:18px 15px 16px;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(60,50,35,.14);max-height:calc(100vh - 102px);overflow:auto;z-index:14;transition:transform .3s var(--ease),opacity .2s}
+  .railhead{display:flex;align-items:center;justify-content:space-between}
+  .railhead .rlabel{font-size:12px;font-weight:700;color:var(--sub);letter-spacing:.03em}
+  .railfold{border:none;background:transparent;color:var(--mut);cursor:pointer;font-size:16px;line-height:1;padding:2px 8px;border-radius:8px;transition:.15s}
+  .railfold:hover{background:var(--surface2);color:var(--ink)}
+  .railnav{display:flex;gap:4px;background:var(--surface2);border-radius:11px;padding:3px}
+  .railnav .rn{flex:1;text-align:center;font-size:12.5px;padding:7px 2px;border-radius:8px;color:var(--sub);cursor:pointer;font-weight:600;user-select:none;white-space:nowrap;transition:.15s}
+  .railnav .rn:hover{color:var(--ink)}
+  .railnav .rn.on{background:var(--surface);color:var(--accent-d);box-shadow:0 1px 3px rgba(0,0,0,.10)}
   .toolbar .q{flex:none;width:100%;max-width:none}
   .toolbar .fsel{flex:none;width:100%}
   .toolbar .tspacer{display:none}
   .toolbar .qclear{align-self:flex-start}
   .toolbar .qcount{order:9;font-size:12px}
   .toolbar .mini{width:100%;justify-content:center;margin-top:1px}
+  body.rail-collapsed .toolbar{transform:translateX(-128%);opacity:0;pointer-events:none}
+  body.rail-collapsed main{margin-left:auto}
+  .railopen{position:fixed;left:22px;top:82px;z-index:14;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);color:var(--accent-d);border-radius:12px;padding:10px 14px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(60,50,35,.16)}
+  .railopen:hover{border-color:var(--accent);box-shadow:0 10px 28px rgba(60,50,35,.2)}
+  body.rail-collapsed .railopen{display:inline-flex}
 }
 #toolbar .mini{height:38px;display:inline-flex;align-items:center;padding:0 14px;border-radius:10px}
 #toolbar .mini.ghost{background:var(--surface);border:1px solid var(--line);color:var(--sub);font-size:13px;font-weight:500}
@@ -333,7 +347,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 </div></div>
 
 <header style="display:none" id="hd">
-  <div class="brand"><span class="logo"><svg class="logo-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.3"/><path d="M8.5 13.2l2.3 2.3 4.7-4.9"/></svg></span><div><h1>行政后勤工作台<span class="ver" id="ver">v29</span></h1><div class="sub" id="today"></div></div></div>
+  <div class="brand"><span class="logo"><svg class="logo-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.3"/><path d="M8.5 13.2l2.3 2.3 4.7-4.9"/></svg></span><div><h1>行政后勤工作台<span class="ver" id="ver">v30</span></h1><div class="sub" id="today"></div></div></div>
   <div class="bar">
     <span class="who" id="who"></span>
     <button class="ghost" onclick="openReminders()">今日提醒</button>
@@ -352,6 +366,12 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
   </div>
   <div id="ovsum"></div>
   <div class="toolbar" id="toolbar">
+    <div class="railhead"><span class="rlabel">筛选 · 全局</span><button type="button" class="railfold" onclick="toggleRail()" title="收起筛选面板" aria-label="收起筛选面板">«</button></div>
+    <div class="railnav" id="railnav">
+      <div class="rn on" data-v="people" role="button" tabindex="0" onclick="setView('people',this)" onkeydown="navKey(event,'people')">人员</div>
+      <div class="rn" data-v="board" role="button" tabindex="0" onclick="setView('board',this)" onkeydown="navKey(event,'board')">看板</div>
+      <div class="rn" data-v="admin" id="rnAdmin" role="button" tabindex="0" onclick="setView('admin',this)" onkeydown="navKey(event,'admin')" style="display:none">管理</div>
+    </div>
     <input id="q" class="q" type="search" aria-label="搜索任务、类别或成员" placeholder="搜索任务 / 类别 / 成员…" autocomplete="off" oninput="onSearch(this.value)">
     <select class="fsel" id="fOwner" aria-label="按负责人筛选" onchange="onFilter()"><option value="">全部负责人</option></select>
     <select class="fsel" id="fCat" aria-label="按类别筛选" onchange="onFilter()"><option value="">全部类别</option></select>
@@ -363,6 +383,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
     <button class="mini ghost" onclick="exportCSV()">⬇ 导出 CSV</button>
   </div>
   <div id="app"><div class="empty">加载中…</div></div>
+  <button type="button" class="railopen" onclick="toggleRail()" aria-label="展开筛选面板">☰ 筛选</button>
 </main>
 <nav class="bottomnav" id="bottomnav">
   <div class="bn on" data-v="people" role="button" tabindex="0" onclick="setView('people',this)" onkeydown="navKey(event,'people')">👤 人员</div>
@@ -479,9 +500,10 @@ function needLogin(message){try{localStorage.removeItem('wb_token')}catch(e){}TO
 function doLogin(){const name=l_name.value.trim(),code=l_code.value;if(!name){l_err.textContent='请输入姓名';l_name.focus();return}if(!code){l_err.textContent='请输入口令';l_code.focus();return}l_err.textContent='';l_btn.disabled=true;fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,code})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok||d.error){l_err.textContent=d.error||('登录失败 '+r.status);return}TOKEN=d.token;try{localStorage.setItem('wb_token',TOKEN)}catch(e){}ROLE=d.user.role;l_code.value='';enterApp()}).catch(()=>l_err.textContent='网络错误，请重试').finally(()=>{l_btn.disabled=false})}
 function logout(){const t=TOKEN;const finish=()=>{try{localStorage.removeItem('wb_token')}catch(e){}TOKEN='';needLogin()};if(!t){finish();return}fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:'{}'}).then(()=>{},()=>{}).then(finish)}
 function enterApp(){login.style.display='none';hd.style.display='flex';mn.style.display='block';setupShown=false;load()}
-function syncUI(){const boss=ROLE==='boss';const d=boss?'inline-block':'none';btnAdd.style.display=d;btnTask.style.display=d;tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';if(!boss&&VIEW==='admin')setView('people')}
+function syncUI(){const boss=ROLE==='boss';const d=boss?'inline-block':'none';btnAdd.style.display=d;btnTask.style.display=d;tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';if(!boss&&VIEW==='admin')setView('people')}
 function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
-function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';VIEW=v;document.querySelectorAll('.tab,.bn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render()}
+function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';VIEW=v;document.querySelectorAll('.tab,.bn,.rn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render()}
+function toggleRail(){const c=document.body.classList.toggle('rail-collapsed');try{localStorage.setItem('wb_rail_collapsed',c?'1':'0')}catch(e){}const b=document.querySelector('.railfold');if(b)b.setAttribute('title',c?'展开筛选面板':'收起筛选面板')}
 function navKey(e,v){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();setView(v,e.currentTarget)}}
 function mName(id){const m=(DATA&&DATA.members||[]).find(x=>x.id===id);return m?m.name:''}
 function daydiff(a,b){return Math.round((new Date(a)-new Date(b))/86400000)}
@@ -743,6 +765,7 @@ function resetSent(){if(!confirm('重置今天的“已发送”记录？下一�
 l_name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();l_code.focus()}});
 l_code.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();doLogin()}});
 ['input','change','keydown','click'].forEach(ev=>document.getElementById('mTask').addEventListener(ev,e=>noteTaskActivity(e),true));
+try{if(localStorage.getItem('wb_rail_collapsed')==='1')document.body.classList.add('rail-collapsed')}catch(e){}
 if(TOKEN){enterApp()}else{needLogin()}
 </script>
 </body>
