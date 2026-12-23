@@ -75,6 +75,18 @@ def wait_app(page, role_text):
     page.wait_for_function("() => typeof DATA !== 'undefined' && DATA && Array.isArray(DATA.tasks)", timeout=30000)
 
 
+def click_view(page, v):
+    for sel in (f'.rn[data-v="{v}"]', f'.tab[data-v="{v}"]', f'#bottomnav .bn[data-v="{v}"]'):
+        loc = page.locator(sel)
+        try:
+            if loc.count() and loc.first.is_visible():
+                loc.first.click()
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def close_setup_if_open(page, label=""):
     page.wait_for_timeout(500)
     if page.evaluate("() => { const m=document.getElementById('mSetup'); return !!(m && m.classList.contains('on')); }"):
@@ -237,7 +249,7 @@ def main():
                     record("UI-03", "口令框按 Enter 可提交登录（旧 LOGIN-01）", True, "已进入负责人视图", "high")
                     close_setup_if_open(page, "董理")
                     page.wait_for_timeout(300)
-                    record("UI-04", "负责人视图与发起入口可见", page.locator("#btnTask").is_visible() and page.locator("#tabAdmin").is_visible(), f"tasks={page.evaluate('() => DATA.tasks.length')}", "high")
+                    record("UI-04", "负责人视图与发起入口可见", page.locator("#btnTask").is_visible() and (page.locator("#rnAdmin").is_visible() or page.locator("#tabAdmin").is_visible()), f"tasks={page.evaluate('() => DATA.tasks.length')}", "high")
 
                     # 新功能：优先级文字徽标、默认优先级排序、节点/看板折叠、详情内调优先级
                     pri_texts = page.locator("#app .pridot").all_inner_texts()
@@ -255,7 +267,7 @@ def main():
                     people_reopened = "collapsed" not in (t1.locator(".nodes-wrap").get_attribute("class") or "") and t1.locator(".node", has_text="节点一").is_visible()
                     record("UI-25", "人员视图节点默认展开并显示完成进度，点击可收起再展开", people_open and people_reopened and people_collapsed and "节点 0/1" in people_label, f"open={people_open} collapsed={people_collapsed} reopened={people_reopened} label={people_label}", "medium")
 
-                    page.locator('.tab[data-v="board"]').click()
+                    click_view(page, "board")
                     page.wait_for_selector("#app .card", timeout=10000)
                     b1 = page.locator("#app .task", has_text="任务一").first
                     board_collapsed = "collapsed" in (b1.locator(".nodes-wrap").get_attribute("class") or "")
@@ -277,7 +289,7 @@ def main():
                     done_hd.click()
                     page.wait_for_timeout(120)
                     done_reclosed = done_hd.get_attribute("aria-expanded") == "false"
-                    page.locator('.tab[data-v="people"]').click()
+                    click_view(page, "people")
                     page.wait_for_selector("#app .pridot", timeout=10000)
                     record("UI-26", "看板已完成列默认收起，点击可展开并记住偏好", done_init and done_expanded and stored_open and done_reclosed, f"init={done_init} expanded={done_expanded} stored={stored_open} reclosed={done_reclosed}", "medium")
 
@@ -481,7 +493,7 @@ def main():
                         filter_ok = page.evaluate("() => DATA.tasks.filter(matchQ).filter(matchF).length") == member_total
                         stale_filter = inherited == "" and filter_ok
                         record("UI-16", "共享浏览器退出后，下一位用户不继承上一位搜索筛选（旧 UX-01）", stale_filter, f"inherited={inherited!r} visible={page.evaluate('() => DATA.tasks.filter(matchQ).filter(matchF).length')} total={member_total}", "medium")
-                        record("UI-17", "普通成员只见自己参与的任务且管理入口隐藏", CREATED_ID in member_ids and 2 not in member_ids and not page.locator("#btnTask").is_visible() and not page.locator("#tabAdmin").is_visible(), f"ids={member_ids} btnTask={page.locator('#btnTask').is_visible()} tabAdmin={page.locator('#tabAdmin').is_visible()}", "high")
+                        record("UI-17", "普通成员只见自己参与的任务且管理入口隐藏", CREATED_ID in member_ids and 2 not in member_ids and not page.locator("#btnTask").is_visible() and not page.locator("#tabAdmin").is_visible() and not page.locator("#rnAdmin").is_visible(), f"ids={member_ids} btnTask={page.locator('#btnTask').is_visible()} tabAdmin={page.locator('#tabAdmin').is_visible()} rnAdmin={page.locator('#rnAdmin').is_visible()}", "high")
                         page.locator("#q").fill(TAG)
                         page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)
                         page.locator("#app .task .tt.clkrow").first.click()
@@ -519,7 +531,7 @@ def main():
                         page.wait_for_timeout(250)
                         page.locator("#q").fill(TAG)
                         page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)
-                        page.locator(".tab[data-v='admin']").click()
+                        click_view(page, "admin")
                         page.wait_for_selector("#app .atask", timeout=10000)
                         row_ui = page.locator("#app .atask", has_text=TAG)
                         record("UI-21", "负责人管理视图可筛选到临时任务并看到删除入口", row_ui.count() == 1 and row_ui.locator("button", has_text="删除").count() == 1, f"matching_rows={row_ui.count()}", "medium")
