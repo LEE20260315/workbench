@@ -350,7 +350,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 </div></div>
 
 <header style="display:none" id="hd">
-  <div class="brand"><span class="logo"><svg class="logo-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.3"/><path d="M8.5 13.2l2.3 2.3 4.7-4.9"/></svg></span><div><h1>行政后勤工作台<span class="ver" id="ver">v31</span></h1><div class="sub" id="today"></div></div></div>
+  <div class="brand"><span class="logo"><svg class="logo-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.3"/><path d="M8.5 13.2l2.3 2.3 4.7-4.9"/></svg></span><div><h1>行政后勤工作台<span class="ver" id="ver">V1.0</span></h1><div class="sub" id="today"></div></div></div>
   <div class="bar">
     <span class="who" id="who"></span>
     <button class="ghost" onclick="openReminders()">今日提醒</button>
@@ -484,6 +484,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 
 <script>
 let DATA=null,VIEW='people',TOKEN=localStorage.getItem('wb_token')||'',ROLE='',setupShown=false,nid=0,QUERY='',F={owner:'',cat:'',status:''},SORT='pri',ENTER=true;
+const APP_VERSION='V1.0';
 let BOARD_COLLAPSED={done:true},NODES_OPEN={};
 let TASK_SUBMIT_KEY='',TASK_SUBMIT_BODY='',TASK_SUBMITTING=false;
 let CMT_SUBMIT_KEY='',CMT_SUBMIT_BODY='',CMT_SUBMITTING=false;
@@ -771,6 +772,7 @@ function resetSent(){if(!confirm('重置今天的“已发送”记录？下一�
 l_name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();l_code.focus()}});
 l_code.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();doLogin()}});
 ['input','change','keydown','click'].forEach(ev=>document.getElementById('mTask').addEventListener(ev,e=>noteTaskActivity(e),true));
+try{document.getElementById('ver').textContent=APP_VERSION}catch(e){}
 try{if(localStorage.getItem('wb_rail_collapsed')==='1')document.body.classList.add('rail-collapsed')}catch(e){}
 if(TOKEN){enterApp()}else{needLogin()}
 </script>
