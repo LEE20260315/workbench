@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""本地上线前浏览器回归（Playwright/Chromium）。
+
+启动 tests/prelaunch/mock_stack.js：内存 PostgREST + 真实 app/server.js。
+不连接线上、不读生产口令、不写真实数据。覆盖旧 UI 基线中的 6 个失败项，
+并补一轮负责人→成员→负责人的完整本地 E2E 冒烟。
+产物：qa/artifacts/regression_ui.json、少量本地截图/导出探针。
+"""
+import csv
+import io
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+ART = ROOT / "qa" / "artifacts"
+ART.mkdir(parents=True, exist_ok=True)
+OUT = ART / "regression_ui.json"
+RUN = datetime.now().strftime("%m%d-%H%M%S")
+TAG = f"ZZZ_QA_LOCAL_{RUN}_E2E"
+TITLE = f'=1+1 <img src=x onerror="window.__qaXss=1"> {TAG}'
+COMMENT_BOSS = f'<img src=x onerror="window.__qaXss=3"> 本地负责人评论_{RUN}'
+COMMENT_MEMBER = f"本地成员回复_{RUN}"
+
+RESULTS = []
+SCREENSHOTS = []
+PAGE_ERRORS = []
+CONSOLE_ERRORS = []
+DIALOGS = []
+CREATED_ID = None
+BASE = None
+
+
+def record(cid, name, ok, detail="", severity="medium"):
+    RESULTS.append({"id": cid, "name": name, "pass": bool(ok), "detail": str(detail)[:1000], "severity": severity})
+    print(f"[{'PASS' if ok else 'FAIL'}] {cid} {name} · {str(detail)[:260]}")
+
+
+def shot(page, name, full=False):
+    p = ART / name
+    page.screenshot(path=str(p), full_page=full)
+    SCREENSHOTS.append(name)
+    return p
+
+
+def attach(page, label):
+    page.on("dialog", lambda d: (DIALOGS.append({"page": label, "type": d.type, "message": d.message[:300]}), d.accept()))
+    page.on("pageerror", lambda e: PAGE_ERRORS.append(f"{label}: {e}"))
+    def on_console(m):
+        if m.type == "error":
+            CONSOLE_ERRORS.append(f"{label}: {m.text[:300]}")
+    page.on("console", on_console)
+
+
+def wait_app(page, role_text):
+    page.wait_for_selector("#hd", state="visible", timeout=30000)
+    page.wait_for_function("(roleText) => { const el = document.getElementById('who'); return el && el.textContent.includes(roleText); }", arg=role_text, timeout=30000)
+    page.wait_for_function("() => typeof DATA !== 'undefined' && DATA && Array.isArray(DATA.tasks)", timeout=30000)
+
+
+def close_setup_if_open(page, label=""):
+    page.wait_for_timeout(500)
+    if page.evaluate("() => { const m=document.getElementById('mSetup'); return !!(m && m.classList.contains('on')); }"):
+        btn = page.locator("#mSetup button", has_text="稍后再说")
+        if btn.count():
+            btn.first.click()
+            page.wait_for_timeout(250)
+        return True
+    return False
+
+
+def login_ui(page, name, code, enter=True):
+    page.wait_for_selector("#login", state="visible", timeout=30000)
+    page.locator("#l_name").fill(name)
+    page.locator("#l_code").fill(code)
+    if enter:
+        page.locator("#l_code").press("Enter")
+    else:
+        page.locator("#login button.pri").click(force=True)
+
+
+def api(base, path, body=None, token=None, method=None):
+    h = {"Content-Type": "application/json", "User-Agent": "workbench-prelaunch-local-ui/1.0"}
+    if token:
+        h["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(base + path, data=(json.dumps(body).encode("utf-8") if body is not None else None), headers=h, method=method or ("POST" if body is not None else "GET"))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            txt = r.read().decode("utf-8", "replace")
+            return r.status, (json.loads(txt) if txt else {})
+    except urllib.error.HTTPError as e:
+        txt = e.read().decode("utf-8", "replace")
+        try:
+            return e.code, (json.loads(txt) if txt else {})
+        except Exception:
+            return e.code, {"raw": txt[:300]}
+    except Exception as e:
+        return -1, {"raw": repr(e)}
+
+
+def api_login(base, name, code):
+    st, js = api(base, "/api/login", {"name": name, "code": code})
+    return js.get("token") if isinstance(js, dict) else None
+
+
+def start_stack():
+    proc = subprocess.Popen(
+        ["node", str(ROOT / "tests" / "prelaunch" / "mock_stack.js")],
+        cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace",
+    )
+    q = queue.Queue()
+
+    def pump():
+        try:
+            for line in proc.stdout:
+                q.put(line)
+        except Exception as e:  # noqa: BLE001
+            q.put(json.dumps({"error": repr(e)}) + "\n")
+
+    threading.Thread(target=pump, daemon=True).start()
+    deadline = time.time() + 40
+    lines = []
+    while time.time() < deadline:
+        try:
+            line = q.get(timeout=1)
+        except queue.Empty:
+            if proc.poll() is not None:
+                break
+            continue
+        lines.append(line.rstrip())
+        try:
+            data = json.loads(line)
+            if data.get("ready"):
+                return proc, data
+        except Exception:
+            pass
+        if proc.poll() is not None:
+            break
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    raise RuntimeError("mock stack did not start: " + " | ".join(lines[-20:]))
+
+
+def stop_stack(proc):
+    if not proc:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15)
+        else:
+            proc.terminate()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def save_results(browser_version=""):
+    payload = {
+        "ranAt": datetime.now().isoformat(),
+        "base": "local mock PostgREST + real app/server.js",
+        "tag": TAG, "title": TITLE, "browser": browser_version,
+        "total": len(RESULTS), "pass": len([r for r in RESULTS if r["pass"]]),
+        "fail": len([r for r in RESULTS if not r["pass"]]),
+        "results": RESULTS, "screenshots": SCREENSHOTS,
+        "pageErrors": PAGE_ERRORS[-20:], "consoleErrors": CONSOLE_ERRORS[-20:],
+        "dialogs": DIALOGS[-20:],
+    }
+    OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def main():
+    global BASE, CREATED_ID
+    stack, info = start_stack()
+    BASE = info["base"]
+    proc_for_cleanup = stack
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
+            version = browser.version
+            ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", accept_downloads=True, reduced_motion="reduce")
+            page = ctx.new_page()
+            attach(page, "boss")
+            try:
+                page.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_selector("#login", state="visible", timeout=30000)
+                page.wait_for_timeout(500)
+                active = page.evaluate("() => document.activeElement && document.activeElement.id || ''")
+                record("UI-01", "登录页首输入框初始获得焦点（旧 A11Y-01）", active == "l_name", f"active={active}", "low")
+                shot(page, "ui_local_login.png")
+
+                # 错误口令：停留在登录页并显示错误
+                login_ui(page, "董理", "wrong-code", enter=False)
+                try:
+                    page.wait_for_function("() => { const e=document.getElementById('l_err'); return e && e.textContent.trim().length>0; }", timeout=10000)
+                except Exception:
+                    pass
+                err = page.locator("#l_err").inner_text().strip()
+                record("UI-02", "错误口令给出可见提示且不进入工作台", bool(err) and page.locator("#login").is_visible() and not page.locator("#hd").is_visible(), f"err={err[:80]}", "medium")
+
+                # 口令框 Enter 登录（旧 LOGIN-01）
+                page.locator("#l_code").fill("boss-code")
+                page.locator("#l_code").press("Enter")
+                try:
+                    wait_app(page, "负责人视图")
+                    entered = True
+                except Exception as e:  # noqa: BLE001
+                    entered = False
+                    record("UI-03", "口令框按 Enter 可提交登录（旧 LOGIN-01）", False, f"未进入: {str(e)[:120]}", "high")
+                    shot(page, "ui_local_login_enter_failed.png")
+                if entered:
+                    record("UI-03", "口令框按 Enter 可提交登录（旧 LOGIN-01）", True, "已进入负责人视图", "high")
+                    close_setup_if_open(page, "董理")
+                    page.wait_for_timeout(300)
+                    record("UI-04", "负责人视图与发起入口可见", page.locator("#btnTask").is_visible() and page.locator("#tabAdmin").is_visible(), f"tasks={page.evaluate('() => DATA.tasks.length')}", "high")
+
+                    # 建任务：负责人 + 协作人张三 + 节点 + 链接 + 说明
+                    page.locator("#btnTask").click()
+                    page.wait_for_selector("#mTask.on", timeout=10000)
+                    page.locator("#t_title").fill(TITLE)
+                    page.locator("#t_cat").select_option(label="其他")
+                    page.locator("#t_pri").select_option(label="高")
+                    page.locator("#t_owner").select_option(label="董理")
+                    chip = page.locator("#t_collab label.chip", has_text="张三")
+                    chip.locator("input[type=checkbox]").check()
+                    page.locator("#mTask button", has_text="加一个节点").click()
+                    row = page.locator("#tNodes .nrow").first
+                    row.locator(".nname").fill("本地回归节点_" + RUN)
+                    row.locator(".nmem").select_option(label="张三")
+                    row.locator(".ndue").fill((date.today() + timedelta(days=2)).isoformat())
+                    page.locator("#mTask button", has_text="加一个链接").click()
+                    lrow = page.locator("#tLinks .lrow").first
+                    lrow.locator(".lname").fill("本地回归链接")
+                    lrow.locator(".lurl").fill("https://example.com/qa")
+                    page.locator("#t_desc").fill("本地临时任务，验证后删除")
+                    shot(page, "ui_local_task_form.png")
+                    page.locator("#mTask button", has_text="保存并分派").click()
+                    save_err = ""
+                    for _ in range(80):
+                        if not page.evaluate("() => document.getElementById('mTask').classList.contains('on')"):
+                            break
+                        msg = page.locator("#t_msg").inner_text().strip()
+                        if msg:
+                            save_err = msg
+                            break
+                        page.wait_for_timeout(200)
+                    created_ok = not save_err and not page.evaluate("() => document.getElementById('mTask').classList.contains('on')")
+                    record("UI-05", "负责人经 UI 创建协作任务并保存", created_ok, f"save_err={save_err or '无'}", "blocker")
+                    if created_ok:
+                        page.wait_for_function("(title) => typeof DATA !== 'undefined' && DATA && DATA.tasks.some(t => t.title === title)", arg=TITLE, timeout=20000)
+                        CREATED_ID = page.evaluate("(title) => DATA.tasks.find(t => t.title === title).id", TITLE)
+                        task = page.evaluate("(id) => DATA.tasks.find(t => t.id === id)", CREATED_ID)
+                        names = page.evaluate("(ids) => ids.map(id => (DATA.members.find(m => m.id === id) || {}).name || '')", task.get("owners", []))
+                        member_id = page.evaluate("() => (DATA.members.find(m => m.name === '张三') || {}).id")
+                        node = (task.get("nodes") or [{}])[0]
+                        ok_fields = "张三" in names and task.get("ttype") == "collab" and node.get("member_id") == member_id and len(task.get("links") or []) == 1 and bool(task.get("description"))
+                        record("UI-06", "新任务包含协作人、节点、链接和说明", ok_fields, f"id={CREATED_ID} owners={names} ttype={task.get('ttype')} node_member={node.get('member_id')} links={len(task.get('links') or [])}", "high")
+
+                        # 搜索 + XSS 字面显示
+                        page.locator("#q").fill(TAG)
+                        page.wait_for_function("() => { const q=document.getElementById('qcount'); return q && q.textContent.startsWith('显示 1 / 共'); }", timeout=10000)
+                        record("UI-07", "搜索唯一临时任务返回 1 条", page.locator("#qcount").inner_text().startswith("显示 1 / 共"), page.locator("#qcount").inner_text(), "high")
+                        xss_ok = page.locator("#app img").count() == 0 and page.evaluate("() => typeof window.__qaXss === 'undefined'") and "<img src=x" in page.locator("#app").inner_text()
+                        record("UI-08", "任务标题 HTML 按字面显示且不执行脚本", xss_ok, f"app_img={page.locator('#app img').count()} qaXss={page.evaluate('() => window.__qaXss ?? null')}", "critical")
+
+                        # CSV 导出公式中和（旧 SEC-02）
+                        csv_path = ART / "local_export_probe.txt"
+                        with page.expect_download(timeout=15000) as dl:
+                            page.locator("#toolbar button", has_text="导出 CSV").click()
+                        download = dl.value
+                        download.save_as(str(csv_path))
+                        raw = csv_path.read_text(encoding="utf-8-sig")
+                        rows = list(csv.reader(io.StringIO(raw)))
+                        exported_title = ""
+                        for r in rows[1:]:
+                            if len(r) > 1 and TAG in r[1]:
+                                exported_title = r[1]
+                                break
+                        dangerous = exported_title.lstrip().startswith(("=", "+", "-", "@"))
+                        record("UI-09", "搜索后导出 CSV 可下载且可解析", len(rows) >= 2 and len(rows[0]) == 14 and exported_title, f"filename={download.suggested_filename} rows={len(rows)} cols={len(rows[0])}", "medium")
+                        record("UI-10", "CSV 标题公式前缀已中和（旧 SEC-02）", bool(exported_title) and not dangerous and exported_title.startswith("'=1+1"), f"exported_title={exported_title[:100]!r}", "high")
+
+                        # 详情 modal 语义 + Escape（旧 A11Y-02）
+                        page.locator("#app .task .tt.clkrow").first.click()
+                        page.wait_for_selector("#mDetail.on", timeout=10000)
+                        page.wait_for_function("() => { const c=document.getElementById('cmtList'); return c && !c.textContent.includes('加载…'); }", timeout=15000)
+                        role = page.locator("#mDetail").get_attribute("role")
+                        aria_modal = page.locator("#mDetail").get_attribute("aria-modal")
+                        page.wait_for_timeout(150)
+                        focus_in_modal = page.evaluate("() => !!(document.activeElement && document.activeElement.closest('#mDetail'))")
+                        heading_ok = page.locator("#mDetail h3").inner_text() == TITLE
+                        shot(page, "ui_local_detail.png")
+                        page.keyboard.press("Escape")
+                        page.wait_for_timeout(250)
+                        esc_closed = not page.evaluate("() => document.getElementById('mDetail').classList.contains('on')")
+                        record("UI-11", "详情模态框有 dialog 语义、初始焦点在框内且 Escape 可关闭（旧 A11Y-02）", role == "dialog" and aria_modal == "true" and focus_in_modal and esc_closed and heading_ok, f"role={role} aria-modal={aria_modal} focus_in_modal={focus_in_modal} esc_closed={esc_closed} heading_ok={heading_ok}", "low")
+
+                        # 重新打开：评论 + Enter 发送 + XSS
+                        page.locator("#app .task .tt.clkrow").first.click()
+                        page.wait_for_selector("#mDetail.on", timeout=10000)
+                        page.wait_for_function("() => { const c=document.getElementById('cmtList'); return c && !c.textContent.includes('加载…'); }", timeout=15000)
+                        page.locator("#cmtInput").fill(COMMENT_BOSS)
+                        page.locator("#cmtInput").press("Enter")
+                        page.wait_for_function("() => { const c=document.getElementById('cmtList'); return c && c.textContent.includes('本地负责人评论'); }", timeout=15000)
+                        comment_body = page.locator("#cmtList .cmt-b").last.inner_text()
+                        xss_cmt_ok = page.locator("#cmtList img").count() == 0 and page.evaluate("() => typeof window.__qaXss === 'undefined'") and "<img src=x" in comment_body
+                        record("UI-12", "负责人按 Enter 发送评论，HTML 被转义且不执行脚本", "本地负责人评论" in comment_body and xss_cmt_ok, f"body={comment_body[:80]!r} qaXss={page.evaluate('() => window.__qaXss ?? null')}", "high")
+
+                        # 负责人推进状态 todo → doing
+                        adv = page.locator("#mDetail .dfoot button.pri")
+                        adv_clicked = False
+                        if adv.count():
+                            adv.first.click()
+                            adv_clicked = True
+                            page.wait_for_function("(id) => { const t=DATA.tasks.find(x => x.id===id); return t && t.status==='doing'; }", arg=CREATED_ID, timeout=15000)
+                        record("UI-13", "负责人详情内推进状态 todo → doing", adv_clicked and page.evaluate("(id) => DATA.tasks.find(x => x.id===id).status", CREATED_ID) == "doing", f"button={adv_clicked}", "medium")
+                        page.locator("#mDetail .close").click()
+                        page.wait_for_timeout(200)
+
+                        # 清除搜索恢复全量（旧 E2E-13）
+                        page.locator("#qclear").click()
+                        page.wait_for_function("() => { const q=document.getElementById('q'); return q && q.value==='' && document.getElementById('qcount').textContent===''; }", timeout=10000)
+                        restored = page.evaluate("() => DATA.tasks.filter(matchQ).filter(matchF).length")
+                        total = page.evaluate("() => DATA.tasks.length")
+                        record("UI-14", "清除搜索恢复完整任务列表（旧 E2E-13）", restored == total, f"restored={restored} total={total}", "medium")
+
+                        # 共享浏览器交接：留下筛选后退出（旧 UX-01）
+                        page.locator("#q").fill(TAG)
+                        page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)
+                        page.locator("#hd button", has_text="退出").click()
+                        page.wait_for_selector("#login", state="visible", timeout=10000)
+                        token_cleared = page.evaluate("() => localStorage.getItem('wb_token') === null")
+                        record("UI-15", "退出登录清除本地令牌并回到登录页", token_cleared and page.locator("#login").is_visible(), f"token_cleared={token_cleared}", "high")
+
+                        # 张三登录：不继承筛选、只见参与任务
+                        login_ui(page, "张三", "zhangsan-code")
+                        wait_app(page, "个人视图")
+                        close_setup_if_open(page, "张三")
+                        page.wait_for_timeout(300)
+                        inherited = page.locator("#q").input_value()
+                        member_ids = page.evaluate("() => DATA.tasks.map(t => t.id)")
+                        member_total = page.evaluate("() => DATA.tasks.length")
+                        filter_ok = page.evaluate("() => DATA.tasks.filter(matchQ).filter(matchF).length") == member_total
+                        stale_filter = inherited == "" and filter_ok
+                        record("UI-16", "共享浏览器退出后，下一位用户不继承上一位搜索筛选（旧 UX-01）", stale_filter, f"inherited={inherited!r} visible={page.evaluate('() => DATA.tasks.filter(matchQ).filter(matchF).length')} total={member_total}", "medium")
+                        record("UI-17", "普通成员只见自己参与的任务且管理入口隐藏", CREATED_ID in member_ids and 2 not in member_ids and not page.locator("#btnTask").is_visible() and not page.locator("#tabAdmin").is_visible(), f"ids={member_ids} btnTask={page.locator('#btnTask').is_visible()} tabAdmin={page.locator('#tabAdmin').is_visible()}", "high")
+                        page.locator("#q").fill(TAG)
+                        page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)
+                        page.locator("#app .task .tt.clkrow").first.click()
+                        page.wait_for_selector("#mDetail.on", timeout=10000)
+                        page.wait_for_function("() => { const c=document.getElementById('cmtList'); return c && !c.textContent.includes('加载…'); }", timeout=15000)
+                        cb = page.locator("#mDetail .node input[type=checkbox]").first
+                        cb_enabled = cb.count() > 0 and cb.is_enabled()
+                        done_member = False
+                        if cb_enabled:
+                            cb.check()
+                            page.wait_for_function("(id) => { const t=DATA.tasks.find(x=>x.id===id); return t && t.nodes && t.nodes[0] && t.nodes[0].done===true; }", arg=CREATED_ID, timeout=15000)
+                            done_member = page.evaluate("(id) => { const t=DATA.tasks.find(x=>x.id===id); return !!(t && t.nodes[0] && t.nodes[0].done); }", CREATED_ID)
+                        record("UI-18", "协作成员可勾选自己的节点且持久化", cb_enabled and done_member, f"checkbox_enabled={cb_enabled} done={done_member}", "high")
+
+                        page.locator("#cmtInput").fill(COMMENT_MEMBER)
+                        page.locator(".cmtadd button", has_text="发送").click()
+                        page.wait_for_function("() => { const c=document.getElementById('cmtList'); return c && c.textContent.includes('本地成员回复'); }", timeout=15000)
+                        record("UI-19", "协作成员可发评论并在详情即时看到", COMMENT_MEMBER in page.locator("#cmtList").inner_text(), f"comments={page.locator('#cmtList .cmt').count()}", "high")
+
+                        adv_m = page.locator("#mDetail .dfoot button.pri", has_text="推进到")
+                        member_adv = adv_m.count() > 0
+                        if member_adv:
+                            adv_m.first.click()
+                            page.wait_for_function("(id) => { const t=DATA.tasks.find(x=>x.id===id); return t && t.status==='review'; }", arg=CREATED_ID, timeout=15000)
+                        record("UI-20", "协作成员推进进行中 → 待验收", member_adv and page.evaluate("(id) => DATA.tasks.find(x=>x.id===id).status", CREATED_ID) == "review", f"button={member_adv} status={page.evaluate('(id) => DATA.tasks.find(x=>x.id===id).status', CREATED_ID)}", "medium")
+                        page.locator("#mDetail .close").click()
+                        page.wait_for_timeout(200)
+
+                        # 退出成员，负责人重新登录，经管理视图删除
+                        page.locator("#hd button", has_text="退出").click()
+                        page.wait_for_selector("#login", state="visible", timeout=10000)
+                        login_ui(page, "董理", "boss-code")
+                        wait_app(page, "负责人视图")
+                        close_setup_if_open(page, "董理-二次")
+                        page.wait_for_timeout(250)
+                        page.locator("#q").fill(TAG)
+                        page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)
+                        page.locator(".tab[data-v='admin']").click()
+                        page.wait_for_selector("#app .atask", timeout=10000)
+                        row_ui = page.locator("#app .atask", has_text=TAG)
+                        record("UI-21", "负责人管理视图可筛选到临时任务并看到删除入口", row_ui.count() == 1 and row_ui.locator("button", has_text="删除").count() == 1, f"matching_rows={row_ui.count()}", "medium")
+                        before = len(DIALOGS)
+                        if row_ui.count() == 1:
+                            row_ui.locator("button", has_text="删除").click()
+                            page.wait_for_function("(id) => !DATA.tasks.some(t => t.id === id)", arg=CREATED_ID, timeout=20000)
+                            page.wait_for_timeout(300)
+                            deleted_ui = page.evaluate("(id) => !DATA.tasks.some(t => t.id===id)", CREATED_ID)
+                            token = api_login(BASE, "董理", "boss-code")
+                            st, boot = api(BASE, "/api/bootstrap", token=token)
+                            api_gone = st == 200 and not any(t.get("id") == CREATED_ID for t in boot.get("tasks", []))
+                            asked = any("确定删除该任务" in d["message"] for d in DIALOGS[before:])
+                            record("UI-22", "负责人经 UI 删除临时任务并持久移除，删除前有确认", deleted_ui and api_gone and asked, f"ui_gone={deleted_ui} api_gone={api_gone} confirm={asked}", "high")
+                            if deleted_ui and api_gone:
+                                CREATED_ID = None
+                        else:
+                            record("UI-22", "负责人经 UI 删除临时任务并持久移除，删除前有确认", False, "未找到唯一临时任务行", "high")
+                        shot(page, "ui_local_admin.png", full=True)
+
+                        record("UI-23", "关键浏览器流程无未捕获页面异常", not PAGE_ERRORS, f"page_errors={len(PAGE_ERRORS)} last={PAGE_ERRORS[-1:] or '无'} console_errors={len(CONSOLE_ERRORS)}", "high")
+                    else:
+                        shot(page, "ui_local_create_failed.png")
+                        record("UI-23", "关键浏览器流程无未捕获页面异常", not PAGE_ERRORS, f"page_errors={len(PAGE_ERRORS)}", "high")
+            except Exception as e:  # noqa: BLE001
+                record("UI-ABORT", "主流程未异常中止", False, f"{type(e).__name__}: {str(e)[:500]}", "blocker")
+                try:
+                    shot(page, "ui_local_failure.png")
+                except Exception:
+                    pass
+            finally:
+                # 兜底清理临时任务（本地 mock 栈内）
+                if CREATED_ID:
+                    try:
+                        token = api_login(BASE, "董理", "boss-code")
+                        if token:
+                            api(BASE, "/api/task/delete", {"id": CREATED_ID}, token=token)
+                    except Exception as e:  # noqa: BLE001
+                        print("cleanup failed:", e)
+                ctx.close()
+
+            # 移动端冒烟（只读/登录，不写数据）
+            try:
+                mctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                mp = mctx.new_page()
+                attach(mp, "mobile")
+                mp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                mp.wait_for_selector("#login", state="visible", timeout=30000)
+                mp.wait_for_timeout(600)
+                overflow_login = mp.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
+                shot(mp, "ui_local_mobile_login.png")
+                record("MOB-01", "390 宽移动端登录页无横向溢出", not overflow_login and mp.locator("#login button.pri").is_visible(), f"overflow={overflow_login}", "medium")
+                login_ui(mp, "张三", "zhangsan-code")
+                wait_app(mp, "个人视图")
+                close_setup_if_open(mp, "张三-mobile")
+                mp.wait_for_timeout(400)
+                overflow_people = mp.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
+                record("MOB-02", "390 宽移动端成员人员视图无横向溢出", not overflow_people, f"scrollWidth={mp.evaluate('() => document.documentElement.scrollWidth')} innerWidth={mp.evaluate('() => window.innerWidth')}", "medium")
+                bn = mp.locator("#bottomnav")
+                bn_box = bn.bounding_box() if bn.count() else None
+                record("MOB-03", "390 宽移动端底部导航可见且在屏内", bn.is_visible() and bn_box is not None and bn_box["x"] >= -1 and bn_box["x"] + bn_box["width"] <= 391, f"box={bn_box}", "medium")
+                mp.locator("#bottomnav .bn[data-v='board']").click()
+                mp.wait_for_timeout(400)
+                overflow_board = mp.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
+                record("MOB-04", "390 宽移动端可切换到任务看板且无横向溢出", not overflow_board and "on" in (mp.locator("#bottomnav .bn[data-v='board']").get_attribute("class") or ""), f"overflow={overflow_board} tasks={mp.locator('#app .task').count()}", "medium")
+                mctx.close()
+            except Exception as e:  # noqa: BLE001
+                record("MOB-ABORT", "移动端冒烟未异常中止", False, f"{type(e).__name__}: {str(e)[:500]}", "medium")
+
+            browser.close()
+    finally:
+        save_results()
+        stop_stack(proc_for_cleanup)
+
+    fails = [r for r in RESULTS if not r["pass"]]
+    print(f"\nSUMMARY: {len(RESULTS)-len(fails)}/{len(RESULTS)} PASS; FAIL={len(fails)}")
+    for r in fails:
+        print("  -", r["id"], r["severity"], r["name"], "|", r["detail"][:240])
+    print("artifact:", OUT)
+    return 0 if not fails else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:  # noqa: BLE001
+        record("UI-START", "本地 mock 栈/浏览器可启动", False, f"{type(e).__name__}: {str(e)[:600]}", "blocker")
+        try:
+            save_results()
+        except Exception:
+            pass
+        print("artifact:", OUT)
+        sys.exit(2)

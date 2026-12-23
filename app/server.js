@@ -1,0 +1,485 @@
+// 行政后勤工作台 - 动态服务端 (Node 22, 仅内置模块)
+// 数据: QW Pages 注入的 Supabase (SUPABASE_URL / SUPABASE_ANON_KEY) 经 PostgREST。
+// 权限: 每人登录(姓名+口令)-> HMAC 令牌; 成员只见自己+协作任务, 负责人(董理)见全部。
+// 本服务不含 SMTP 凭据: 只算提醒 + 记录; 发信由外部发送器(任意常开电脑上的脚本)完成。
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 8081;
+const HOST = process.env.HOST || '0.0.0.0';
+const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+const SB_KEY = process.env.SUPABASE_ANON_KEY || '';
+const TOKEN_TTL = 1000 * 60 * 60 * 24 * 30; // 30 天
+const SITE_URL = process.env.PUBLIC_URL || 'https://8u2e7d4y.qwenwork.host';
+
+function hdr(extra = {}) {
+  return Object.assign({ apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', Accept: 'application/json' }, extra);
+}
+async function getRows(table, query) {
+  const r = await fetch(`${SB_URL}/rest/v1/${table}?${query}`, { headers: hdr() });
+  if (!r.ok) throw new Error(`${table} GET ${r.status} ${await r.text()}`);
+  return r.json();
+}
+async function patch(table, filter, body) {
+  const r = await fetch(`${SB_URL}/rest/v1/${table}?${filter}`, { method: 'PATCH', headers: hdr({ Prefer: 'return=representation' }), body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${table} PATCH ${r.status} ${await r.text()}`);
+  return r.json();
+}
+async function post(table, body, opts = {}) {
+  const r = await fetch(`${SB_URL}/rest/v1/${table}`, { method: 'POST', headers: hdr(opts.prefer ? { Prefer: opts.prefer } : {}), body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${table} POST ${r.status} ${await r.text()}`);
+  const t = await r.text();
+  return t ? JSON.parse(t) : [];
+}
+async function del(table, filter) {
+  const r = await fetch(`${SB_URL}/rest/v1/${table}?${filter}`, { method: 'DELETE', headers: hdr() });
+  if (!r.ok) throw new Error(`${table} DELETE ${r.status} ${await r.text()}`);
+  return r.text();
+}
+
+// ---- 应用密钥(存 DB, 供令牌签名) ----
+let SECRET = null;
+async function getSecret() {
+  if (SECRET) return SECRET;
+  const rows = await getRows('settings', 'key=eq.app_secret&select=value');
+  const value = rows[0] && rows[0].value;
+  if (!value || !String(value).trim()) throw new Error('app_secret 未配置');
+  SECRET = String(value);
+  return SECRET;
+}
+function b64u(s) { return Buffer.from(s).toString('base64url'); }
+function hashPwd(pw) { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(String(pw), salt, 32).toString('hex'); }
+function verifyPwd(pw, stored) { try { const [salt, h] = String(stored).split(':'); const calc = crypto.scryptSync(String(pw), salt, 32).toString('hex'); const a = Buffer.from(h, 'hex'), b = Buffer.from(calc, 'hex'); return a.length === b.length && crypto.timingSafeEqual(a, b); } catch { return false; } }
+// 登录节流(内存,单实例近似): 每 IP+姓名 60s 内失败超过 12 次则拦截
+const _rl = new Map();
+function isThrottled(key) { const e = _rl.get(key); if (!e) return false; if (Date.now() > e.reset) { _rl.delete(key); return false; } return e.n > 12; }
+function bumpFail(key) { const now = Date.now(); const e = _rl.get(key); if (!e || now > e.reset) _rl.set(key, { n: 1, reset: now + 60000 }); else e.n++; }
+function rateClear(key) { _rl.delete(key); }
+async function logActivity(task_id, member_id, actor, action) {
+  try { await post('wflog', [{ task_id: task_id || null, member_id: member_id || null, actor: actor || null, action: String(action).slice(0, 300) }]); } catch (e) { console.error('[activity]', e && e.message || e); }
+}
+async function signToken(payload) {
+  const secret = await getSecret();
+  const body = b64u(JSON.stringify(payload));
+  const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
+  return body + '.' + sig;
+}
+async function verifyToken(token) {
+  if (!token) return null;
+  const secret = await getSecret();
+  const [body, sig] = String(token).split('.');
+  if (!body || !sig) return null;
+  const expect = crypto.createHmac('sha256', secret).update(body).digest('base64url');
+  if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+  try { const p = JSON.parse(Buffer.from(body, 'base64url').toString()); if (p.e && p.e < Date.now()) return null; if (p.r && !p.role) p.role = p.r; return p; } catch { return null; }
+}
+// 令牌吊销表(内存, 单实例): 退出后旧令牌立即失效。重启后以口令/角色/停用的数据库校验兜底。
+const REVOKED = new Map();
+function readToken(req) {
+  const a = req.headers['authorization'] || '';
+  return a.startsWith('Bearer ') ? a.slice(7) : (new URL(req.url, 'http://x').searchParams.get('t'));
+}
+function tokenDigest(token) { return crypto.createHash('sha256').update(String(token)).digest('hex'); }
+function isRevoked(token) {
+  const k = tokenDigest(token), exp = REVOKED.get(k);
+  if (!exp) return false;
+  if (exp <= Date.now()) { REVOKED.delete(k); return false; }
+  return true;
+}
+function revokeToken(token, exp) {
+  const now = Date.now();
+  for (const [k, v] of REVOKED) if (v <= now) REVOKED.delete(k);
+  REVOKED.set(tokenDigest(token), Math.min(+exp || now + TOKEN_TTL, now + TOKEN_TTL));
+}
+async function credentialVersion(codeHash) {
+  const secret = await getSecret();
+  return crypto.createHmac('sha256', secret).update(String(codeHash || '')).digest('base64url').slice(0, 22);
+}
+async function viewer(req) {
+  const token = readToken(req);
+  if (!token || isRevoked(token)) return null;
+  const p = await verifyToken(token);
+  if (!p || !p.m) return null;
+  const m = (await getRows('members', `id=eq.${+p.m}&select=id,name,role,active,code_hash&limit=1`))[0];
+  if (!m || m.active === false) return null;
+  const current = await credentialVersion(m.code_hash || '');
+  const got = Buffer.from(String(p.cv || '')), want = Buffer.from(current);
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  // 角色与姓名以数据库当前值为准; 口令变更/重置后 cv 不匹配自动失效。
+  return { ...p, role: m.role, n: m.name, m: m.id };
+}
+
+// ---- 日期工具 ----
+function bjDate() { const n = new Date(Date.now() + 8 * 3600 * 1000); return n.toISOString().slice(0, 10); }
+function addDays(s, n) { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function diff(a, b) { return Math.round((new Date(a) - new Date(b)) / 86400000); }
+function progressOf(ns) { if (!ns.length) return null; return Math.round(ns.filter(n => n.done).length / ns.length * 100); }
+
+async function assemble() {
+  const [members, tasks, nodes, tm, cmts] = await Promise.all([
+    getRows('members', 'active=eq.true&order=id.asc'),
+    getRows('tasks', 'order=due_date.asc.nullslast'),
+    getRows('nodes', 'order=due_date.asc'),
+    getRows('task_members', 'select=*'),
+    getRows('comments', 'select=task_id').catch(() => []),
+  ]);
+  const byTask = {}; nodes.forEach(n => (byTask[n.task_id] = byTask[n.task_id] || []).push(n));
+  const owners = {}; tm.forEach(x => (owners[x.task_id] = owners[x.task_id] || []).push(x.member_id));
+  const cc = {}; cmts.forEach(c => (cc[c.task_id] = (cc[c.task_id] || 0) + 1));
+  const full = tasks.map(t => ({ ...t, nodes: byTask[t.id] || [], owners: owners[t.id] || [], progress: progressOf(byTask[t.id] || []), comment_count: cc[t.id] || 0 }));
+  return { members, tasks: full };
+}
+function filterFor(mine, v) {
+  // 负责人看全部; 成员只看自己参与的(负责 或 有我的节点 或 我是协作人)
+  if (v.role === 'boss') return mine.tasks;
+  return mine.tasks.filter(t => t.owners.includes(+v.m) || t.nodes.some(n => n.member_id === +v.m));
+}
+// 任务级授权: 先确认任务存在, 再检查负责人或参与关系(负责/协作/节点成员)。
+async function taskAccess(v, taskId) {
+  const id = +taskId;
+  if (!Number.isInteger(id) || id <= 0) return 400;
+  const tasks = await getRows('tasks', `id=eq.${id}&select=id`);
+  if (!tasks.length) return 404;
+  if (v.role === 'boss') return 200;
+  const [tm, nd] = await Promise.all([
+    getRows('task_members', `task_id=eq.${id}&member_id=eq.${+v.m}&select=task_id`),
+    getRows('nodes', `task_id=eq.${id}&member_id=eq.${+v.m}&select=id`),
+  ]);
+  return (tm.length || nd.length) ? 200 : 403;
+}
+function accessError(status) {
+  return status === 404 ? '任务不存在' : (status === 400 ? '缺少任务 id' : '只有负责人或该任务参与者可查看或操作');
+}
+function full(m) { return { id: m.id, name: m.name, color: m.color, role: m.role, category: m.category, email: m.email, wechat_notify: m.wechat_notify, active: m.active !== false }; }
+function brief(m) { return { id: m.id, name: m.name, color: m.color, role: m.role }; } // 隐藏他人邮箱/口令
+async function bootstrapFor(v) {
+  const mine = await assemble();
+  const today = bjDate();
+  const tasks = filterFor(mine, v);
+  const isBoss = v.role === 'boss';
+  // 负责人/自己看得到自己的邮箱，普通成员看不到别人的邮箱
+  // 负责人管理页需要看到停用成员才能恢复，因此负责人的成员列表包含全部；任务指派仍只使用启用成员。
+  const allMembers = isBoss ? await getRows('members', 'order=id.asc') : mine.members;
+  const members = allMembers.map(m => (isBoss || m.id === +v.m) ? full(m) : brief(m));
+  const meRow = mine.members.find(m => m.id === +v.m) || {};
+  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks };
+}
+async function computeReminders(v) {
+  const mine = await assemble();
+  const today = bjDate(); const warn = addDays(today, 1);
+  const pool = v && v.role !== 'boss' ? mine.members.filter(m => m.id === +v.m) : mine.members;
+  const items = [];
+  for (const m of pool) {
+    const entries = [];
+    for (const t of mine.tasks) {
+      if (t.status === 'done') continue;
+      const involved = t.owners.includes(m.id) || t.nodes.some(n => n.member_id === m.id);
+      if (!involved) continue;
+      for (const n of t.nodes) {
+        if (n.done || n.member_id !== m.id) continue;
+        if (n.due_date && n.due_date <= warn) {
+          const od = n.due_date < today;
+          const tag = od ? `已逾期${diff(today, n.due_date)}天` : (n.due_date === today ? '今天截止' : '明天截止');
+          entries.push({ type: 'node', cat: t.category || '任务', task: t.title, node: n.name, tag, overdue: od });
+        }
+      }
+      if (t.owners.includes(m.id) && t.due_date && t.due_date < today) entries.push({ type: 'task', cat: t.category || '任务', task: t.title, tag: `整体已逾期${diff(today, t.due_date)}天`, overdue: true });
+    }
+    if (entries.length) {
+      const plain = entries.map(e => e.type === 'node'
+        ? `· [${e.cat}] ${e.task}\n      「${e.node}」 — ${e.tag}`
+        : `· [${e.cat}] ${e.task} — ${e.tag}（你负责）`).join('\n\n');
+      items.push({
+        member_id: m.id, name: m.name, email: m.email, wechat_notify: !!m.wechat_notify, entries,
+        content: `【行政后勤工作台】${m.name}，${today}。以下 ${entries.length} 项需要你跟进：\n\n${plain}\n\n────────────\n打开工作台查看并勾选完成：${SITE_URL}\n（勾选完成后，次日不再提醒该项）`
+      });
+    }
+  }
+  return { today, items };
+}
+async function pendingForSend() {
+  const { today, items } = await computeReminders(null);
+  const sent = await getRows('reminders', `run_date=eq.${today}&channel=eq.email&status=eq.sent&select=member_id`);
+  const set = new Set(sent.map(r => String(r.member_id)));
+  const isReal = e => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && !/@example\.com$/i.test(e);
+  return { today, items: items.filter(i => isReal(i.email) && !set.has(String(i.member_id))) };
+}
+
+// ---- 静态 ----
+function baseHeaders(extra = {}) {
+  return Object.assign({
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  }, extra);
+}
+const STATIC_FILES = new Map([['/', 'index.html'], ['/index.html', 'index.html']]);
+function serveStatic(res, urlPath) {
+  const file = STATIC_FILES.get(urlPath);
+  if (!file) { res.writeHead(404, baseHeaders({ 'Content-Type': 'text/plain; charset=utf-8' })); return res.end('not found'); }
+  const fp = path.join(__dirname, file);
+  fs.readFile(fp, (e, buf) => {
+    if (e) { res.writeHead(404, baseHeaders({ 'Content-Type': 'text/plain; charset=utf-8' })); return res.end('not found'); }
+    res.writeHead(200, baseHeaders({ 'Content-Type': 'text/html; charset=utf-8' })); res.end(buf);
+  });
+}
+function readBody(req) { return new Promise(r => { let s = ''; req.on('data', c => s += c); req.on('end', () => { try { r(JSON.parse(s || '{}')); } catch { r({}); } }); }); }
+function json(res, c, o) { res.writeHead(c, baseHeaders({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })); res.end(JSON.stringify(o)); }
+
+// 防双击/超时重试(内存, 单实例): 同一操作只产生一次副作用。
+// 优先使用客户端 Idempotency-Key(10 分钟); 没有时对同用户同接口同 payload 的 3 秒内重试去重。
+const IDEM = new Map();
+function idemKey(req, v, p, b) {
+  const hdr = String(req.headers['idempotency-key'] || '').trim();
+  if (hdr) return `h:${v.m}:${p}:${hdr.slice(0, 200)}`;
+  const digest = crypto.createHash('sha256').update(JSON.stringify(b)).digest('hex').slice(0, 32);
+  return `c:${v.m}:${p}:${digest}`;
+}
+async function once(key, ttlMs, fn) {
+  const now = Date.now();
+  for (const [k, rec] of IDEM) if (rec.exp <= now) IDEM.delete(k);
+  const hit = IDEM.get(key);
+  if (hit) return await hit.promise;
+  const rec = { exp: now + ttlMs, promise: null };
+  rec.promise = (async () => fn())();
+  IDEM.set(key, rec);
+  try { return await rec.promise; } catch (e) { if (IDEM.get(key) === rec) IDEM.delete(key); throw e; }
+}
+function idemTtl(req) { return req.headers['idempotency-key'] ? 10 * 60 * 1000 : 3000; }
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, 'http://x');
+    if (!u.pathname.startsWith('/api/')) return serveStatic(res, u.pathname);
+    if (!SB_URL || !SB_KEY) return json(res, 503, { error: '数据库运行时配置尚未就绪' });
+    const p = u.pathname;
+
+    // 登录: 公开
+    if (req.method === 'POST' && p === '/api/login') {
+      const b = await readBody(req);
+      const ip = (req.headers['x-forwarded-for'] || (req.socket && req.socket.remoteAddress) || '?').split(',')[0].trim();
+      const rkey = ip + '|' + (b.name || '');
+      if (isThrottled(rkey)) return json(res, 429, { error: '尝试过于频繁，请 1 分钟后再试' });
+      const ms = await getRows('members', `name=eq.${encodeURIComponent(b.name || '')}&active=eq.true`);
+      const m = ms[0];
+      if (!m || !b.code) { bumpFail(rkey); return json(res, 401, { error: '姓名或口令不正确' }); }
+      let ok = false, migrate = false;
+      let pwdHash = m.code_hash || '';
+      if (m.code_hash) ok = verifyPwd(b.code, m.code_hash);
+      else if (m.code != null && String(b.code) === String(m.code)) { ok = true; migrate = true; }
+      if (!ok) { bumpFail(rkey); return json(res, 401, { error: '姓名或口令不正确' }); }
+      rateClear(rkey);
+      if (migrate) { pwdHash = hashPwd(b.code); await patch('members', `id=eq.${m.id}`, { code_hash: pwdHash, code: null }); }
+      const token = await signToken({ m: m.id, role: m.role, n: m.name, e: Date.now() + TOKEN_TTL, cv: await credentialVersion(pwdHash) });
+      return json(res, 200, { token, user: { id: m.id, name: m.name, role: m.role } });
+    }
+
+    // 退出: 调用即吊销当前令牌(即使已失效/重复调用也返回成功)。
+    if (req.method === 'POST' && p === '/api/logout') {
+      const token = readToken(req);
+      if (token) {
+        try { const pld = await verifyToken(token); if (pld) revokeToken(token, pld.e); } catch (e) { console.error('[logout]', e && e.message || e); }
+      }
+      return json(res, 200, { ok: true });
+    }
+
+    const v = await viewer(req);
+    if (!v) return json(res, 401, { error: '未登录' });
+    const isBoss = v.role === 'boss';
+
+    if (req.method === 'GET' && p === '/api/bootstrap') return json(res, 200, await bootstrapFor(v));
+    if (req.method === 'POST' && p === '/api/me/update') {
+      const b = await readBody(req);
+      const upd = {};
+      if (typeof b.email === 'string') {
+        const e = b.email.trim();
+        if (e && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return json(res, 400, { error: '邮箱格式不正确' });
+        upd.email = e || null;
+      }
+      if (typeof b.code === 'string' && b.code.trim()) { upd.code_hash = hashPwd(b.code.trim()); upd.code = null; }
+      if (!Object.keys(upd).length) return json(res, 400, { error: '无更新内容' });
+      await patch('members', `id=eq.${+v.m}`, upd); // 只能改自己
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && p === '/api/reminders/preview') return json(res, 200, await computeReminders(v));
+    if (req.method === 'GET' && p === '/api/pending') { if (!isBoss) return json(res, 403, { error: '仅负责人可取全量待发送' }); return json(res, 200, await pendingForSend()); }
+    if (req.method === 'POST' && p === '/api/confirm') { if (!isBoss) return json(res, 403, { error: '仅负责人' }); const b = await readBody(req); const run_date = bjDate(); await post('reminders', [{ member_id: b.member_id, run_date, channel: b.channel || 'email', status: b.status || 'sent' }], { prefer: 'resolution=merge-duplicates' }); return json(res, 200, { ok: true }); }
+    if (req.method === 'POST' && p === '/api/confirm/reset') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可重置' });
+      const run_date = bjDate();
+      await del('reminders', `run_date=eq.${run_date}&channel=eq.email`);
+      return json(res, 200, { ok: true, run_date });
+    }
+    if (req.method === 'POST' && p === '/api/node/toggle') {
+      const b = await readBody(req);
+      const nds = await getRows('nodes', `id=eq.${b.id}`);
+      if (!nds[0]) return json(res, 404, { error: '节点不存在' });
+      if (!isBoss && nds[0].member_id !== +v.m) return json(res, 403, { error: '只能操作自己的节点' });
+      const upd = (await patch('nodes', `id=eq.${b.id}`, { done: !!b.done, done_at: b.done ? new Date().toISOString() : null }))[0];
+      logActivity(nds[0].task_id, +v.m, v.n, (b.done ? '完成节点：' : '重开节点：') + nds[0].name);
+      return json(res, 200, upd);
+    }
+    if (req.method === 'POST' && p === '/api/member/add') { if (!isBoss) return json(res, 403, { error: '仅负责人可加人' }); const b = await readBody(req); if (!b.name) return json(res, 400, { error: 'name required' }); const code = b.code || ('CODE' + Math.floor(Math.random() * 1e6)); const m = (await post('members', [{ name: b.name, email: b.email || null, category: b.category || null, color: b.color || '#4f7cff', role: b.role || 'member', wechat_notify: !!b.wechat_notify, code: null, code_hash: hashPwd(code) }], { prefer: 'return=representation' }))[0]; if (!m || !m.id) return json(res, 500, { error: '成员创建失败' }); return json(res, 200, { ...m, code }); }
+    if (req.method === 'POST' && p === '/api/task/add') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可发起/分派工作' });
+      const b = await readBody(req);
+      if (!b.title || !String(b.title).trim()) return json(res, 400, { error: '请填写任务标题' });
+      const result = await once(idemKey(req, v, p, b), idemTtl(req), async () => {
+        const owners = (Array.isArray(b.owners) ? b.owners : []).map(Number).filter(Boolean);
+        const collab = (Array.isArray(b.collaborators) ? b.collaborators : []).map(Number).filter(x => !owners.includes(x));
+        const ttype = b.ttype || (owners.length + collab.length > 1 ? 'collab' : 'independent');
+        const links = (Array.isArray(b.links) ? b.links : []).map(x => ({ name: String((x && x.name) || '').slice(0, 80), url: String((x && x.url) || '').trim().slice(0, 500) })).filter(x => x.url && /^https?:\/\//i.test(x.url));
+        const task = (await post('tasks', [{ title: String(b.title).trim(), category: b.category || null, ttype, status: b.status || 'todo', priority: b.priority || '中', due_date: b.due_date || null, description: (typeof b.description === 'string' && b.description.trim()) ? b.description.trim() : null, links }], { prefer: 'return=representation' }))[0];
+        if (!task || !task.id) throw new Error('任务创建失败(未返回 id)');
+        const tm = []; owners.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: true })); collab.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: false }));
+        if (tm.length) await post('task_members', tm, { prefer: 'resolution=merge-duplicates' });
+        const nodes = (Array.isArray(b.nodes) ? b.nodes : []).filter(n => n && n.name && String(n.name).trim())
+          .map(n => ({ task_id: task.id, name: String(n.name).trim(), member_id: n.member_id || owners[0] || null, due_date: n.due_date || b.due_date || null, done: false }));
+        if (nodes.length) await post('nodes', nodes);
+        await logActivity(task.id, +v.m, v.n, '发起任务：' + task.title);
+        return { ok: true, task_id: task.id };
+      });
+      return json(res, 200, result);
+    }
+    if (req.method === 'POST' && p === '/api/task/update') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
+      const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少任务 id' });
+      const acc = await taskAccess(v, id);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      const upd = {};
+      if (typeof b.title === 'string' && b.title.trim()) upd.title = b.title.trim();
+      if (b.category != null) upd.category = b.category;
+      if (b.priority) upd.priority = b.priority;
+      if ('due_date' in b) upd.due_date = b.due_date || null;
+      if (b.status) upd.status = b.status;
+      if (typeof b.description === 'string') upd.description = b.description.trim() || null;
+      if (Array.isArray(b.links)) upd.links = b.links.map(x => ({ name: String((x && x.name) || '').slice(0, 80), url: String((x && x.url) || '').trim().slice(0, 500) })).filter(x => x.url && /^https?:\/\//i.test(x.url));
+      if (Object.keys(upd).length) await patch('tasks', `id=eq.${id}`, upd);
+      if (Array.isArray(b.owners) || Array.isArray(b.collaborators)) {
+        const owners = (b.owners || []).map(Number).filter(Boolean);
+        const collab = (b.collaborators || []).map(Number).filter(x => !owners.includes(x));
+        await del('task_members', `task_id=eq.${id}`);
+        const rows = [...owners.map(m => ({ task_id: id, member_id: m, is_owner: true })), ...collab.map(m => ({ task_id: id, member_id: m, is_owner: false }))];
+        if (rows.length) await post('task_members', rows, { prefer: 'resolution=merge-duplicates' });
+        if (!b.ttype) await patch('tasks', `id=eq.${id}`, { ttype: owners.length + collab.length > 1 ? 'collab' : 'independent' });
+        else await patch('tasks', `id=eq.${id}`, { ttype: b.ttype });
+      }
+      if (Array.isArray(b.nodes)) {
+        for (const nid of (b.node_delete || []).map(Number).filter(Boolean)) await del('nodes', `id=eq.${nid}`);
+        for (const n of b.nodes) {
+          if (!n || !String(n.name || '').trim()) continue;
+          if (n.id) await patch('nodes', `id=eq.${+n.id}`, { name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: !!n.done });
+          else await post('nodes', [{ task_id: id, name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: false }]);
+        }
+      }
+      logActivity(id, +v.m, v.n, '编辑任务');
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/task/delete') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可删除' });      const id = +(await readBody(req)).id; if (!id) return json(res, 400, { error: '缺少 id' });
+      const acc = await taskAccess(v, id);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      await del('nodes', `task_id=eq.${id}`); await del('task_members', `task_id=eq.${id}`); await del('comments', `task_id=eq.${id}`); await del('wflog', `task_id=eq.${id}`); await del('tasks', `id=eq.${id}`);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/member/update') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可管理成员' });
+      const b = await readBody(req); const id = +b.member_id; if (!id) return json(res, 400, { error: '缺少成员 id' });
+      const target = (await getRows('members', `id=eq.${id}&select=id,role,active`))[0];
+      if (!target) return json(res, 404, { error: '成员不存在' });
+      const upd = {};
+      if (b.email != null) { const e = String(b.email).trim(); if (e && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return json(res, 400, { error: '邮箱格式不正确' }); upd.email = e || null; }
+      if (b.code && String(b.code).trim()) { upd.code_hash = hashPwd(String(b.code).trim()); upd.code = null; }
+      if (b.category != null) upd.category = b.category;
+      if (b.role === 'boss' || b.role === 'member') { if (id === +v.m && b.role === 'member') return json(res, 400, { error: '不能降低自己的角色' }); upd.role = b.role; }
+      if (typeof b.active === 'boolean') upd.active = b.active;
+      if (!Object.keys(upd).length) return json(res, 400, { error: '无更新内容' });
+      const removesBoss = target.role === 'boss' && target.active !== false
+        && ((upd.role && upd.role !== 'boss') || upd.active === false);
+      if (removesBoss) {
+        const bosses = await getRows('members', 'role=eq.boss&active=eq.true&select=id');
+        if (bosses.filter(x => +x.id !== id).length === 0) return json(res, 400, { error: '至少保留一名启用的负责人' });
+      }
+      await patch('members', `id=eq.${id}`, upd);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/task/pin') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可置顶任务' });
+      const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少任务 id' });
+      const acc = await taskAccess(v, id);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      await patch('tasks', `id=eq.${id}`, { pinned: !!b.pinned });
+      logActivity(id, +v.m, v.n, b.pinned ? '置顶任务' : '取消置顶');
+      return json(res, 200, { ok: true, pinned: !!b.pinned });
+    }
+    if (req.method === 'GET' && p === '/api/comments') {
+      const tid = +u.searchParams.get('task_id'); if (!tid) return json(res, 400, { error: '缺少 task_id' });
+      const acc = await taskAccess(v, tid);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      const rows = await getRows('comments', `task_id=eq.${tid}&order=created_at.asc&select=*`);
+      return json(res, 200, rows);
+    }
+    if (req.method === 'POST' && p === '/api/comment') {
+      const b = await readBody(req); const tid = +b.task_id; const body = String(b.body || '').trim();
+      if (!tid || !body) return json(res, 400, { error: '请填写内容' });
+      const acc = await taskAccess(v, tid);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      const row = await once(idemKey(req, v, p, b), idemTtl(req), async () => {
+        const ms = await getRows('members', `id=eq.${+v.m}&select=name`);
+        const author = (ms[0] && ms[0].name) || '';
+        const created = (await post('comments', [{ task_id: tid, member_id: +v.m, author, body: body.slice(0, 2000) }], { prefer: 'return=representation' }))[0];
+        await logActivity(tid, +v.m, v.n, '新增沟通记录');
+        return created;
+      });
+      return json(res, 200, row);
+    }
+    if (req.method === 'POST' && p === '/api/comment/delete') {
+      const b = await readBody(req); const cid = +b.id; if (!cid) return json(res, 400, { error: '缺少 id' });
+      const rows = await getRows('comments', `id=eq.${cid}&select=member_id`);
+      if (!rows[0]) return json(res, 404, { error: '评论不存在' });
+      if (!isBoss && rows[0].member_id !== +v.m) return json(res, 403, { error: '只能删除自己的评论' });
+      await del('comments', `id=eq.${cid}`);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/task/status') {
+      const b = await readBody(req); const id = +b.id; const st = b.status;
+      if (!id || !['todo', 'doing', 'review', 'done'].includes(st)) return json(res, 400, { error: '参数不正确' });
+      const acc = await taskAccess(v, id);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      await patch('tasks', `id=eq.${id}`, { status: st });
+      logActivity(id, +v.m, v.n, '状态改为「' + st + '」');
+      return json(res, 200, { ok: true, status: st });
+    }
+    if (req.method === 'GET' && p === '/api/activity') {
+      const tid = +u.searchParams.get('task_id');
+      if (tid) {
+        const acc = await taskAccess(v, tid);
+        if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      }
+      let rows;
+      if (!tid && v.role !== 'boss') {
+        const [tm, nd] = await Promise.all([
+          getRows('task_members', `member_id=eq.${+v.m}&select=task_id`),
+          getRows('nodes', `member_id=eq.${+v.m}&select=task_id`),
+        ]);
+        const ids = [...new Set([...tm, ...nd].map(r => +r.task_id).filter(Boolean))];
+        if (!ids.length) return json(res, 200, []);
+        rows = await getRows('wflog', `task_id=in.(${ids.join(',')})&order=created_at.desc&limit=80`);
+      } else if (tid) {
+        rows = await getRows('wflog', `task_id=eq.${tid}&order=created_at.desc&limit=50`);
+      } else {
+        rows = await getRows('wflog', 'order=created_at.desc&limit=80');
+      }
+      // 历史上删除任务时写下的孤儿动态不再展示; 新删除流程也不再产生。
+      const logTaskIds = [...new Set(rows.map(r => r.task_id).filter(Boolean))];
+      if (!logTaskIds.length) return json(res, 200, []);
+      const existing = await getRows('tasks', `id=in.(${logTaskIds.join(',')})&select=id`);
+      const alive = new Set(existing.map(r => +r.id));
+      return json(res, 200, rows.filter(r => r.task_id && alive.has(+r.task_id)));
+    }
+    return json(res, 404, { error: 'no route' });
+  } catch (e) { return json(res, 500, { error: String(e && e.message || e) }); }
+});
+server.listen(PORT, HOST, () => console.log(`workbench on ${HOST}:${PORT}`));

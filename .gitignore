@@ -1,0 +1,29 @@
+# 含真实口令/SMTP授权码，绝不入库
+sender/reminder_config.json
+# 发信器的本机运行状态（含成员邮箱/发送幂等记录，不入库）
+sender/send_state.json
+sender/send_state.json.tmp
+
+# Python
+__pycache__/
+*.pyc
+
+# 测试/临时产物
+*.png
+*.txt
+*.bak
+live.html
+app.js
+repro.html
+
+# 上线 QA 快照/证据含生产数据与成员信息，只留本机，不入库
+qa/backup/
+qa/artifacts/
+qa/release/
+qa/qw_pages_cli.js
+qa/_index_check.js
+
+# 依赖/系统
+node_modules/
+.DS_Store
+Thumbs.db

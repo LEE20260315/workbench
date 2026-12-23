@@ -1,0 +1,655 @@
+'use strict';
+
+// 本地 mock PostgREST + 真实 app/server.js 的回归检查。
+// 不连接线上数据库，不读取真实凭据，不触碰生产数据。
+const http = require('http');
+const net = require('net');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const ART = path.join(ROOT, 'qa', 'artifacts');
+const OUT = path.join(ART, 'regression_server.json');
+
+function hashPwd(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return salt + ':' + crypto.scryptSync(String(pw), salt, 32).toString('hex');
+}
+function bjDate() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
+function addDays(s, n) { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+const TODAY = bjDate();
+const TOMORROW = addDays(TODAY, 1);
+
+function member(id, name, role, code, email) {
+  return { id, name, role, active: true, email, category: '行政', color: '#4f7cff', wechat_notify: false,
+    code: null, code_hash: hashPwd(code), created_at: '2026-12-01T00:00:00.000Z' };
+}
+
+let db;
+let seq;
+function resetDb() {
+  db = {
+    settings: [{ key: 'app_secret', value: 'local-test-secret-955de40d69baa29c' }],
+    members: [
+      member(1, '董理', 'boss', 'boss-code', 'boss@test.local'),
+      member(2, '张三', 'member', 'zhangsan-code', 'zhangsan@test.local'),
+      member(3, '李四', 'member', 'lisi-code', 'lisi@example.com'),
+      member(4, '王五', 'member', 'wangwu-code', 'wangwu@test.local'),
+      member(5, '赵六', 'member', 'zhaoliu-code', 'zhaoliu@test.local'),
+    ],
+    tasks: [
+      { id: 1, title: '任务一', category: '行政', ttype: 'independent', status: 'doing', priority: '高', due_date: null, description: null, links: [], pinned: false, created_at: '2026-12-01T00:00:01.000Z' },
+      { id: 2, title: '任务二', category: '行政', ttype: 'independent', status: 'doing', priority: '中', due_date: null, description: null, links: [], pinned: false, created_at: '2026-12-01T00:00:02.000Z' },
+      { id: 3, title: '协作任务三', category: '行政', ttype: 'collab', status: 'todo', priority: '中', due_date: null, description: null, links: [], pinned: false, created_at: '2026-12-01T00:00:03.000Z' },
+      { id: 4, title: '任务四', category: '行政', ttype: 'independent', status: 'todo', priority: '低', due_date: null, description: null, links: [], pinned: false, created_at: '2026-12-01T00:00:04.000Z' },
+    ],
+    task_members: [
+      { task_id: 1, member_id: 2, is_owner: true },
+      { task_id: 2, member_id: 3, is_owner: true },
+      { task_id: 3, member_id: 2, is_owner: true },
+      { task_id: 3, member_id: 3, is_owner: false },
+      { task_id: 4, member_id: 2, is_owner: true },
+    ],
+    nodes: [
+      { id: 1, task_id: 1, name: '节点一', member_id: 2, due_date: TODAY, done: false, done_at: null },
+      { id: 2, task_id: 2, name: '节点二', member_id: 3, due_date: TODAY, done: false, done_at: null },
+      { id: 3, task_id: 3, name: '节点三', member_id: 3, due_date: TOMORROW, done: false, done_at: null },
+      { id: 4, task_id: 4, name: '节点四', member_id: 2, due_date: null, done: false, done_at: null },
+    ],
+    comments: [
+      { id: 1, task_id: 1, member_id: 2, author: '张三', body: '评论一', created_at: '2026-12-01T00:01:00.000Z' },
+      { id: 2, task_id: 2, member_id: 3, author: '李四', body: '评论二', created_at: '2026-12-01T00:02:00.000Z' },
+    ],
+    wflog: [1, 2, 3, 4].map((taskId, i) => ({
+      id: i + 1, task_id: taskId, member_id: 1, actor: '董理', action: '种子动态' + taskId,
+      created_at: new Date(Date.UTC(2026, 11, 1, 0, 10, i)).toISOString(),
+    })),
+    reminders: [],
+  };
+  seq = { members: 10, tasks: 20, nodes: 50, comments: 100, wflog: 1000, reminders: 1 };
+}
+
+function applyFilters(rows, params) {
+  const tests = [];
+  for (const [key, raw] of params) {
+    if (['select', 'order', 'limit', 'offset', 'on_conflict', 'columns'].includes(key)) continue;
+    if (raw.startsWith('eq.')) {
+      const want = raw.slice(3);
+      tests.push(r => String(r[key]) === want);
+    } else if (raw.startsWith('neq.')) {
+      const want = raw.slice(4);
+      tests.push(r => String(r[key]) !== want);
+    } else if (raw.startsWith('in.(') && raw.endsWith(')')) {
+      const vals = raw.slice(4, -1).split(',').map(s => s.replace(/^"|"$/g, ''));
+      tests.push(r => vals.includes(String(r[key])));
+    } else {
+      throw new Error('mock unsupported filter: ' + key + '=' + raw);
+    }
+  }
+  return rows.filter(r => tests.every(t => t(r)));
+}
+
+function applyOrderLimit(rows, params) {
+  let out = rows;
+  const order = params.get('order');
+  if (order) {
+    const parts = order.split('.');
+    const field = parts[0];
+    const dir = (parts[1] || 'asc').toLowerCase();
+    const nullsLast = order.includes('nullslast');
+    out = [...out].sort((a, b) => {
+      const x = a[field], y = b[field];
+      if (x == null && y == null) return 0;
+      if (x == null) return nullsLast ? 1 : -1;
+      if (y == null) return nullsLast ? -1 : 1;
+      if (typeof x === 'number' && typeof y === 'number') return dir === 'desc' ? y - x : x - y;
+      const xs = String(x), ys = String(y);
+      return xs === ys ? 0 : (dir === 'desc' ? (xs < ys ? 1 : -1) : (xs < ys ? -1 : 1));
+    });
+  }
+  const limit = params.get('limit');
+  if (limit != null) out = out.slice(0, Number(limit));
+  return out;
+}
+
+const DEMO_SCHEMA = [
+  'id', 'name', 'email', 'role', 'active', 'color', 'category', 'wechat_notify', 'code', 'code_hash', 'created_at',
+  'task_id', 'member_id', 'title', 'ttype', 'status', 'priority', 'due_date', 'description', 'links', 'pinned',
+  'is_owner', 'done', 'done_at', 'author', 'body', 'actor', 'action', 'run_date', 'channel', 'key', 'value',
+];
+
+function tableExists(name) { return Object.prototype.hasOwnProperty.call(db, name); }
+function mergeBy(table, row, keys) {
+  const old = db[table].find(r => keys.every(k => String(r[k]) === String(row[k])));
+  if (old) Object.assign(old, row);
+  else db[table].push(row);
+}
+
+function mockHandler(req, res) {
+  try {
+    const u = new URL(req.url, 'http://mock');
+    const m = u.pathname.match(/^\/rest\/v1\/([^/]+)\/?$/);
+    if (!m) { res.writeHead(404); return res.end('no table'); }
+    const table = decodeURIComponent(m[1]);
+    if (!tableExists(table)) { res.writeHead(404); return res.end('unknown table'); }
+    const method = req.method;
+    const params = u.searchParams;
+
+    if (method === 'GET') {
+      let rows = applyFilters(db[table], params);
+      rows = applyOrderLimit(rows, params);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(rows));
+    }
+
+    let raw = '';
+    req.on('data', c => raw += c);
+    req.on('end', () => {
+      try {
+        const prefer = String(req.headers.prefer || '');
+        if (method === 'POST') {
+          const input = JSON.parse(raw || '[]');
+          const rows = Array.isArray(input) ? input : [input];
+          const out = [];
+          for (const src of rows) {
+            const row = { ...src };
+            if (table === 'members') {
+              if (!row.id) row.id = seq.members++;
+              if (row.active === undefined) row.active = true;
+              if (!row.role) row.role = 'member';
+              if (row.code !== undefined && row.code === undefined) row.code = null;
+            } else if (table === 'tasks') {
+              if (!row.id) row.id = seq.tasks++;
+              if (row.pinned === undefined) row.pinned = false;
+              if (!Array.isArray(row.links)) row.links = [];
+              row.created_at = row.created_at || new Date().toISOString();
+            } else if (table === 'nodes') {
+              if (!row.id) row.id = seq.nodes++;
+              if (row.done === undefined) row.done = false;
+              if (row.done_at === undefined) row.done_at = null;
+            } else if (table === 'comments') {
+              if (!row.id) row.id = seq.comments++;
+              row.created_at = row.created_at || new Date().toISOString();
+            } else if (table === 'wflog') {
+              if (!row.id) row.id = seq.wflog++;
+              row.created_at = row.created_at || new Date().toISOString();
+            } else if (table === 'reminders') {
+              if (!row.id) row.id = seq.reminders++;
+              mergeBy('reminders', row, ['member_id', 'run_date', 'channel']);
+              out.push(db.reminders.find(r => r.id === row.id) || row);
+              continue;
+            } else if (table === 'task_members') {
+              mergeBy('task_members', row, ['task_id', 'member_id']);
+              out.push(row);
+              continue;
+            }
+            db[table].push(row);
+            out.push(row);
+          }
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          return res.end(prefer.includes('return=representation') ? JSON.stringify(out) : '');
+        }
+
+        if (method === 'PATCH') {
+          const body = JSON.parse(raw || '{}');
+          const rows = applyFilters(db[table], params);
+          for (const r of rows) Object.assign(r, body);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(rows));
+        }
+
+        if (method === 'DELETE') {
+          const targets = new Set(applyFilters(db[table], params));
+          db[table] = db[table].filter(r => !targets.has(r));
+          res.writeHead(204);
+          return res.end();
+        }
+
+        res.writeHead(405);
+        res.end('method not allowed');
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: e.message }));
+      }
+    });
+  } catch (e) {
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ message: e.message }));
+  }
+}
+
+function listen(server, port) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve(server.address().port));
+  });
+}
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function eq(actual, expected, msg) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${msg}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+function ok(cond, msg) { if (!cond) throw new Error(msg); }
+
+async function main() {
+  fs.mkdirSync(ART, { recursive: true });
+  resetDb();
+  const mock = http.createServer(mockHandler);
+  const mockPort = await listen(mock, 0);
+
+  // 取一个空闲端口给被测 server.js。直接监听 0 后立刻关闭可能有极小竞态，这里足够本地回归使用。
+  const probe = net.createServer();
+  const appPort = await listen(probe, 0);
+  await new Promise(r => probe.close(r));
+  const base = `http://127.0.0.1:${appPort}`;
+
+  const child = spawn(process.execPath, [path.join(ROOT, 'app', 'server.js')], {
+    cwd: ROOT,
+    env: Object.assign({}, process.env, {
+      PORT: String(appPort), HOST: '127.0.0.1',
+      SUPABASE_URL: `http://127.0.0.1:${mockPort}`,
+      SUPABASE_ANON_KEY: 'local-anon-key',
+      PUBLIC_URL: 'https://test.local',
+    }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let logs = '';
+  child.stdout.on('data', d => logs += String(d));
+  child.stderr.on('data', d => logs += String(d));
+
+  let started = false;
+  for (let i = 0; i < 100; i++) {
+    if (child.exitCode != null) throw new Error('server exited early: ' + logs);
+    try {
+      const r = await fetch(base + '/index.html');
+      if (r.ok) { started = true; break; }
+    } catch (_) { /* 等待启动 */ }
+    await sleep(100);
+  }
+  if (!started) throw new Error('server did not start: ' + logs);
+
+  async function api(method, urlPath, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (opts.token) headers.Authorization = 'Bearer ' + opts.token;
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    const r = await fetch(base + urlPath, {
+      method, headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    const text = await r.text();
+    let data;
+    try { data = JSON.parse(text); } catch (_) { data = text; }
+    return { status: r.status, data, text, headers: r.headers };
+  }
+  async function login(name, code) {
+    const r = await api('POST', '/api/login', { body: { name, code } });
+    return { r, token: r.data && r.data.token };
+  }
+  async function token(name, code) {
+    const x = await login(name, code);
+    if (x.r.status !== 200 || !x.token) throw new Error(`login failed for ${name}: ${x.r.status} ${x.r.text}`);
+    return x.token;
+  }
+
+  const results = [];
+  let ctx = {};
+  async function test(id, name, fn) {
+    try {
+      const detail = await fn();
+      results.push({ id, name, status: 'PASS', detail: detail || '' });
+      console.log(`[PASS] ${id} ${name}${detail ? ' · ' + detail : ''}`);
+    } catch (e) {
+      results.push({ id, name, status: 'FAIL', detail: e && e.message || String(e) });
+      console.error(`[FAIL] ${id} ${name} · ${e && e.message || e}`);
+    }
+  }
+
+  try {
+    await test('SRV-01', '静态白名单、禁止源码暴露、基础安全响应头、未登录拒绝', async () => {
+      const home = await api('GET', '/');
+      eq(home.status, 200, 'GET /');
+      ok(home.text.includes('<!DOCTYPE html') || home.text.includes('<html'), '首页应返回 HTML');
+      eq(home.headers.get('x-content-type-options'), 'nosniff', 'nosniff');
+      eq(home.headers.get('referrer-policy'), 'no-referrer', 'referrer-policy');
+      eq(home.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()', 'permissions-policy');
+      for (const p of ['/server.js', '/sender/send_daily.py', '/../server.js', '/app/server.js', '/qa/prelaunch-report.md', '/README.md']) {
+        const r = await api('GET', p);
+        eq(r.status, 404, p + ' 应 404');
+      }
+      const noauth = await api('GET', '/api/bootstrap');
+      eq(noauth.status, 401, '未登录 bootstrap');
+      eq(noauth.headers.get('cache-control'), 'no-store', 'API no-store');
+      return '静态只开放首页；源码/报告/配置 404；未登录 API 401';
+    });
+
+    await test('SRV-02', '登录成功/失败、多用户 bootstrap 任务隔离与成员邮箱脱敏', async () => {
+      const bad = await login('张三', 'wrong-code');
+      eq(bad.r.status, 401, '错误口令');
+      const boss = await token('董理', 'boss-code');
+      const zhang = await token('张三', 'zhangsan-code');
+      const li = await token('李四', 'lisi-code');
+      ctx.boss = boss; ctx.zhang = zhang; ctx.li = li;
+      const b = await api('GET', '/api/bootstrap', { token: boss });
+      eq(b.status, 200, 'boss bootstrap');
+      ok(b.data.isBoss === true, 'boss isBoss');
+      eq(b.data.tasks.length, 4, 'boss 看全部任务');
+      eq(b.data.members.find(m => m.id === 3).email, 'lisi@example.com', 'boss 可见成员邮箱');
+      const z = await api('GET', '/api/bootstrap', { token: zhang });
+      eq(z.status, 200, '张三 bootstrap');
+      eq(z.data.isBoss, false, '张三 isBoss');
+      eq(z.data.tasks.map(t => t.id).sort((a, b) => a - b), [1, 3, 4], '张三任务集合');
+      eq(z.data.members.find(m => m.id === 2).email, 'zhangsan@test.local', '张三可见自己邮箱');
+      eq(z.data.members.find(m => m.id === 3).email, undefined, '张三不可见李四邮箱');
+      eq(z.data.members.find(m => m.id === 3).name, '李四', '成员姓名仍可见');
+      const l = await api('GET', '/api/bootstrap', { token: li });
+      eq(l.status, 200, '李四 bootstrap');
+      eq(l.data.tasks.map(t => t.id).sort((a, b) => a - b), [2, 3], '李四任务集合');
+      eq(l.data.members.find(m => m.id === 2).email, undefined, '李四不可见张三邮箱');
+      return '张三 [1,3,4] / 李四 [2,3] / 负责人全部；其他成员邮箱不泄露';
+    });
+
+    await test('SRV-03', '评论读取按任务级参与关系授权（含节点成员、不存在任务）', async () => {
+      eq((await api('GET', '/api/comments?task_id=2', { token: ctx.zhang })).status, 403, '张三读李四任务评论');
+      eq((await api('GET', '/api/comments?task_id=1', { token: ctx.zhang })).status, 200, '张三读自己任务评论');
+      const c3 = await api('GET', '/api/comments?task_id=3', { token: ctx.zhang });
+      eq(c3.status, 200, '张三读协作任务评论');
+      ok(Array.isArray(c3.data), '评论列表应是数组');
+      eq((await api('GET', '/api/comments?task_id=3', { token: ctx.li })).status, 200, '李四以节点成员身份读任务3评论');
+      eq((await api('GET', '/api/comments?task_id=999', { token: ctx.li })).status, 404, '不存在任务评论');
+      eq((await api('GET', '/api/comments', { token: ctx.li })).status, 400, '缺 task_id');
+      return '跨任务 403；任务 999 返回 404；协作/节点参与可读';
+    });
+
+    await test('SRV-04', '评论写入授权、不存在任务拒绝、正文校验与 2000 字截断', async () => {
+      eq((await api('POST', '/api/comment', { token: ctx.zhang, body: { task_id: 2, body: '越权' } })).status, 403, '张三往任务2写评论');
+      eq((await api('POST', '/api/comment', { token: ctx.zhang, body: { task_id: 999, body: '幽灵' } })).status, 404, '往不存在任务写评论');
+      eq((await api('POST', '/api/comment', { token: ctx.zhang, body: { task_id: 1, body: '   ' } })).status, 400, '空白正文');
+      const r1 = await api('POST', '/api/comment', { token: ctx.zhang, body: { task_id: 3, body: '张三在协作任务留言' } });
+      eq(r1.status, 200, '张三协作任务留言');
+      ok(r1.data.id > 0 && r1.data.author === '张三', '留言返回 id/author');
+      ctx.zhangCommentId = r1.data.id;
+      const r2 = await api('POST', '/api/comment', { token: ctx.li, body: { task_id: 3, body: '李四节点参与留言' } });
+      eq(r2.status, 200, '李四留言');
+      eq(r2.data.author, '李四', '作者取数据库姓名');
+      ctx.liCommentId = r2.data.id;
+      const long = await api('POST', '/api/comment', { token: ctx.zhang, body: { task_id: 1, body: 'A'.repeat(2100) } });
+      eq(long.status, 200, '超长正文可写入');
+      eq(long.data.body.length, 2000, '正文截断 2000');
+      ok(!db.comments.some(c => c.task_id === 2 && c.body === '越权'), '越权评论未落库');
+      return '跨任务/幽灵任务拒绝；协作/节点成员可写；2100→2000';
+    });
+
+    await test('SRV-05', '动态按任务授权：成员只看参与任务动态，跨任务查询 403，负责人全量', async () => {
+      const z = await api('GET', '/api/activity', { token: ctx.zhang });
+      eq(z.status, 200, '张三全量动态');
+      const zids = [...new Set(z.data.map(x => x.task_id))].sort((a, b) => a - b);
+      eq(zids, [1, 3, 4], '张三动态任务集合');
+      const l = await api('GET', '/api/activity', { token: ctx.li });
+      eq(l.status, 200, '李四全量动态');
+      eq([...new Set(l.data.map(x => x.task_id))].sort((a, b) => a - b), [2, 3], '李四动态任务集合');
+      eq((await api('GET', '/api/activity?task_id=2', { token: ctx.zhang })).status, 403, '张三读任务2动态');
+      eq((await api('GET', '/api/activity?task_id=2', { token: ctx.boss })).status, 200, '负责人读任务2动态');
+      eq((await api('GET', '/api/activity?task_id=999', { token: ctx.boss })).status, 404, '不存在任务动态');
+      const all = await api('GET', '/api/activity', { token: ctx.boss });
+      eq([...new Set(all.data.map(x => x.task_id))].sort((a, b) => a - b), [1, 2, 3, 4], '负责人动态任务集合');
+      return '张三动态 [1,3,4]、李四 [2,3]；跨任务查询 403；孤儿不存在 404';
+    });
+
+    await test('SRV-06', '评论删除仅本人或负责人，且不能删除不存在评论', async () => {
+      eq((await api('POST', '/api/comment/delete', { token: ctx.zhang, body: { id: 2 } })).status, 403, '张三删李四种子评论');
+      eq((await api('POST', '/api/comment/delete', { token: ctx.li, body: { id: ctx.zhangCommentId } })).status, 403, '李四删张三评论');
+      eq((await api('POST', '/api/comment/delete', { token: ctx.zhang, body: { id: ctx.liCommentId } })).status, 403, '张三删李四协作评论');
+      eq((await api('POST', '/api/comment/delete', { token: ctx.zhang, body: { id: ctx.zhangCommentId } })).status, 200, '张三删自己评论');
+      eq((await api('POST', '/api/comment/delete', { token: ctx.zhang, body: {} })).status, 400, '缺评论 id');
+      eq((await api('POST', '/api/comment/delete', { token: ctx.zhang, body: { id: 99999 } })).status, 404, '不存在评论');
+      eq((await api('POST', '/api/comment/delete', { token: ctx.boss, body: { id: 2 } })).status, 200, '负责人删除任意评论');
+      return '非本人 403；本人/负责人 200；400/404 边界正确';
+    });
+
+    await test('SRV-07', '节点勾选仅本人或负责人；成员不能勾选他人节点', async () => {
+      eq((await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: 2, done: true } })).status, 403, '张三勾李四节点');
+      eq(db.nodes.find(n => n.id === 2).done, false, '李四节点未被改动');
+      const r1 = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: 1, done: true } });
+      eq(r1.status, 200, '张三勾自己节点');
+      eq(r1.data.done, true, '节点已完成');
+      const r2 = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: 1, done: false } });
+      eq(r2.status, 200, '张三重开自己节点');
+      eq(r2.data.done, false, '节点已重开');
+      const r3 = await api('POST', '/api/node/toggle', { token: ctx.boss, body: { id: 2, done: true } });
+      eq(r3.status, 200, '负责人勾李四节点');
+      await api('POST', '/api/node/toggle', { token: ctx.boss, body: { id: 2, done: false } });
+      eq(db.nodes.find(n => n.id === 2).done, false, '测试后恢复');
+      return '跨成员 403 且未改动；本人/负责人成功，测试结束恢复';
+    });
+
+    await test('SRV-08', '提醒预览按本人隔离；待发送仅负责人且排除 example.com；确认/重置生效', async () => {
+      const z = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      eq(z.status, 200, '张三预览');
+      eq(z.data.items.map(i => i.member_id), [2], '张三只收到自己的提醒');
+      ok(z.data.items[0].entries.some(e => e.type === 'node' && e.node === '节点一' && e.tag === '今天截止'), '张三应看到节点一今天截止');
+      const l = await api('GET', '/api/reminders/preview', { token: ctx.li });
+      eq(l.status, 200, '李四预览');
+      eq(l.data.items.map(i => i.member_id), [3], '李四只收到自己的提醒');
+      eq((await api('GET', '/api/pending', { token: ctx.zhang })).status, 403, '普通成员取待发送');
+      eq((await api('POST', '/api/confirm', { token: ctx.zhang, body: { member_id: 2 } })).status, 403, '普通成员确认');
+      const p0 = await api('GET', '/api/pending', { token: ctx.boss });
+      eq(p0.status, 200, '负责人待发送');
+      eq(p0.data.today, TODAY, '今天日期（北京时间）');
+      eq(p0.data.items.map(i => i.member_id), [2], '待发送排除 lisi@example.com');
+      const c = await api('POST', '/api/confirm', { token: ctx.boss, body: { member_id: 2, channel: 'email' } });
+      eq(c.status, 200, '负责人确认已发');
+      eq((await api('GET', '/api/pending', { token: ctx.boss })).data.items.length, 0, '确认后待发送为空');
+      const reset = await api('POST', '/api/confirm/reset', { token: ctx.boss });
+      eq(reset.status, 200, '重置今日确认');
+      eq((await api('GET', '/api/pending', { token: ctx.boss })).data.items.map(i => i.member_id), [2], '重置后恢复待发送');
+      return '张三/李四各自隔离；@example.com 被过滤；确认 → 清空 → 重置恢复';
+    });
+
+    await test('SRV-09', '普通成员不能管理成员/发起/编辑/置顶/删除任务；可推进自己任务状态但不能改无关任务', async () => {
+      eq((await api('POST', '/api/member/update', { token: ctx.zhang, body: { member_id: 2, email: 'x@test.local' } })).status, 403, '成员改成员');
+      eq((await api('POST', '/api/member/add', { token: ctx.zhang, body: { name: '越权同事' } })).status, 403, '成员加人');
+      eq((await api('POST', '/api/task/add', { token: ctx.zhang, body: { title: '越权任务' } })).status, 403, '成员发起任务');
+      eq((await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: 1, title: '篡改' } })).status, 403, '成员编辑任务');
+      eq((await api('POST', '/api/task/pin', { token: ctx.zhang, body: { id: 1, pinned: true } })).status, 403, '成员置顶');
+      eq((await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: 2, status: 'done' } })).status, 403, '成员改无关任务2状态');
+      eq((await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: 1, status: 'review' } })).status, 200, '成员推进自己参与的任务1状态');
+      eq(db.tasks.find(t => t.id === 1).status, 'review', '任务1状态已推进');
+      eq((await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: 1, status: 'doing' } })).status, 200, '任务1状态恢复');
+      eq((await api('POST', '/api/task/delete', { token: ctx.zhang, body: { id: 1 } })).status, 403, '成员删除任务');
+      ok(db.tasks.some(t => t.id === 1 && t.title === '任务一'), '任务一未被篡改');
+      return '管理写接口全部 403；任务2状态未被越权修改；任务1可由参与者推进/恢复';
+    });
+
+    await test('SRV-10', '最后一个负责人保护：不能自降角色或停用自己', async () => {
+      const r1 = await api('POST', '/api/member/update', { token: ctx.boss, body: { member_id: 1, role: 'member' } });
+      eq(r1.status, 400, '负责人自降');
+      ok(String(r1.data.error).includes('不能降低自己的角色'), '自降错误提示');
+      const r2 = await api('POST', '/api/member/update', { token: ctx.boss, body: { member_id: 1, active: false } });
+      eq(r2.status, 400, '负责人停用自己');
+      ok(String(r2.data.error).includes('至少保留一名启用的负责人'), '最后负责人提示');
+      const r3 = await api('POST', '/api/member/update', { token: ctx.boss, body: { member_id: 2, email: 'not-an-email' } });
+      eq(r3.status, 400, '非法邮箱');
+      eq((await api('POST', '/api/member/update', { token: ctx.boss, body: { member_id: 2 } })).status, 400, '无更新内容');
+      eq(db.members.find(m => m.id === 1).role, 'boss', '负责人角色保持');
+      eq(db.members.find(m => m.id === 1).active, true, '负责人仍启用');
+      return '自降/停用被拒且角色未变；非法邮箱/空更新 400';
+    });
+
+    await test('SRV-11', '登出吊销旧令牌；改口令后旧令牌与旧口令立即失效、新口令可登录', async () => {
+      const t1 = await token('赵六', 'zhaoliu-code');
+      eq((await api('GET', '/api/bootstrap', { token: t1 })).status, 200, '登出前可用');
+      eq((await api('POST', '/api/logout', { token: t1 })).status, 200, '登出');
+      eq((await api('GET', '/api/bootstrap', { token: t1 })).status, 401, '登出后旧令牌失效');
+      const t2 = await token('赵六', 'zhaoliu-code');
+      eq((await api('POST', '/api/me/update', { token: t2, body: { code: 'zhaoliu-new' } })).status, 200, '修改自己口令');
+      eq((await api('GET', '/api/bootstrap', { token: t2 })).status, 401, '改口令后旧令牌失效');
+      eq((await login('赵六', 'zhaoliu-code')).r.status, 401, '旧口令不能登录');
+      const t3 = await token('赵六', 'zhaoliu-new');
+      eq((await api('GET', '/api/bootstrap', { token: t3 })).status, 200, '新口令登录');
+      ctx.zhaoliu = t3;
+      return 'logout 旧令牌 401；改口令旧令牌/旧口令 401；新口令成功';
+    });
+
+    await test('SRV-12', '角色变更实时生效；停用成员旧令牌 401、无法登录，恢复后可登录', async () => {
+      const w = await token('王五', 'wangwu-code');
+      eq((await api('GET', '/api/bootstrap', { token: w })).data.isBoss, false, '王五初始成员');
+      eq((await api('GET', '/api/comments?task_id=2', { token: w })).status, 403, '成员读任务2评论被拒');
+      eq((await api('POST', '/api/member/update', { token: ctx.boss, body: { member_id: 4, role: 'boss' } })).status, 200, '提升王五');
+      eq((await api('GET', '/api/bootstrap', { token: w })).data.isBoss, true, '旧令牌立即获得负责人身份');
+      eq((await api('GET', '/api/comments?task_id=2', { token: w })).status, 200, '负责人可读任务2评论');
+      eq((await api('POST', '/api/member/update', { token: ctx.boss, body: { member_id: 4, role: 'member' } })).status, 200, '恢复王五成员');
+      eq((await api('GET', '/api/bootstrap', { token: w })).data.isBoss, false, '旧令牌立即失去负责人身份');
+      eq((await api('GET', '/api/comments?task_id=2', { token: w })).status, 403, '降回成员后不能读任务2评论');
+      const z = ctx.zhaoliu;
+      eq((await api('POST', '/api/member/update', { token: ctx.boss, body: { member_id: 5, active: false } })).status, 200, '停用赵六');
+      eq((await api('GET', '/api/bootstrap', { token: z })).status, 401, '停用后旧令牌 401');
+      eq((await login('赵六', 'zhaoliu-new')).r.status, 401, '停用后登录 401');
+      eq((await api('POST', '/api/member/update', { token: ctx.boss, body: { member_id: 5, active: true } })).status, 200, '恢复赵六');
+      eq((await login('赵六', 'zhaoliu-new')).r.status, 200, '恢复后可以登录');
+      return '王五升降角色即时生效；赵六停用即时失效、恢复后可登录';
+    });
+
+    await test('SRV-13', '加人返回一次性口令、新成员可登录，缺少姓名 400', async () => {
+      const r = await api('POST', '/api/member/add', { token: ctx.boss, body: { name: '新同事', email: 'new@test.local', category: '行政' } });
+      eq(r.status, 200, '加人');
+      ok(typeof r.data.code === 'string' && r.data.code.length > 0, '返回初始口令');
+      ok(r.data.id > 5, '返回新成员 id');
+      ok(db.members.find(m => m.id === r.data.id).code_hash && !db.members.find(m => m.id === r.data.id).code, '只存哈希不存明文');
+      eq((await api('POST', '/api/member/add', { token: ctx.boss, body: { email: 'x@test.local' } })).status, 400, '缺姓名');
+      const t = await token('新同事', r.data.code);
+      const b = await api('GET', '/api/bootstrap', { token: t });
+      eq(b.status, 200, '新成员 bootstrap');
+      eq(b.data.isBoss, false, '新成员非负责人');
+      ctx.newMemberId = r.data.id;
+      return '新成员 id=' + r.data.id + ' 登录成功；数据库保存哈希';
+    });
+
+    await test('SRV-14', '任务创建并发/重复提交幂等；过滤非 http(s) 链接；节点与协作人正确生成', async () => {
+      const body = {
+        title: '幂等任务-A1', category: '行政', priority: '高', due_date: '2026-12-31', status: 'todo',
+        owners: [2], collaborators: [2, 3],
+        nodes: [{ name: '子节点一' }, { name: '子节点二', member_id: 3 }],
+        links: [{ name: '坏链接', url: 'javascript:alert(1)' }, { name: '好链接', url: 'https://example.com/a' }],
+      };
+      const hdr = { 'Idempotency-Key': 'qa-task-key-1' };
+      const [a, b] = await Promise.all([
+        api('POST', '/api/task/add', { token: ctx.boss, headers: hdr, body }),
+        api('POST', '/api/task/add', { token: ctx.boss, headers: hdr, body }),
+      ]);
+      eq(a.status, 200, '第一次创建');
+      eq(b.status, 200, '重复创建');
+      ok(a.data.task_id > 0, '返回任务 id');
+      eq(a.data.task_id, b.data.task_id, '并发同 key 返回同一任务');
+      eq(db.tasks.filter(t => t.title === body.title).length, 1, '只创建一次任务');
+      const id = a.data.task_id;
+      const t = db.tasks.find(x => x.id === id);
+      eq(t.ttype, 'collab', '多人自动协作类型');
+      eq(db.task_members.filter(x => x.task_id === id && x.is_owner).map(x => x.member_id), [2], '负责人');
+      eq(db.task_members.filter(x => x.task_id === id && !x.is_owner).map(x => x.member_id), [3], '协作人');
+      const ns = db.nodes.filter(n => n.task_id === id);
+      eq(ns.length, 2, '两个子节点');
+      eq(ns.map(n => n.member_id).sort((a, b) => a - b), [2, 3], '节点默认负责人与指定成员');
+      eq(t.links.length, 1, '危险链接被过滤');
+      eq(t.links[0].url, 'https://example.com/a', '保留 https 链接');
+      eq((await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '   ' } })).status, 400, '空白标题');
+      const body2 = { title: '幂等任务-B2', owners: [2], nodes: [] };
+      const c = await api('POST', '/api/task/add', { token: ctx.boss, body: body2 });
+      const d = await api('POST', '/api/task/add', { token: ctx.boss, body: body2 });
+      eq(c.status, 200, '无 header 第一次');
+      eq(d.status, 200, '无 header 第二次');
+      eq(c.data.task_id, d.data.task_id, '3 秒窗口同 payload 去重');
+      eq(db.tasks.filter(t => t.title === body2.title).length, 1, '无 header 也只创建一次');
+      ctx.idemTaskId = id;
+      return '同 key 并发只建 1 个任务、同 payload 3 秒内去重；链接白名单生效';
+    });
+
+    await test('SRV-15', '评论重复提交幂等（并发同 key 只落一条）', async () => {
+      const body = { task_id: 1, body: '幂等评论' };
+      const before = db.comments.filter(c => c.task_id === 1 && c.body === '幂等评论').length;
+      const hdr = { 'Idempotency-Key': 'qa-comment-key-1' };
+      const [a, b] = await Promise.all([
+        api('POST', '/api/comment', { token: ctx.zhang, headers: hdr, body }),
+        api('POST', '/api/comment', { token: ctx.zhang, headers: hdr, body }),
+      ]);
+      eq(a.status, 200, '第一次评论');
+      eq(b.status, 200, '重复评论');
+      eq(a.data.id, b.data.id, '同一评论 id');
+      eq(db.comments.filter(c => c.task_id === 1 && c.body === '幂等评论').length, before + 1, '只新增一条');
+      eq(a.data.author, '张三', '作者正确');
+      return '并发双请求只新增一条评论';
+    });
+
+    await test('SRV-16', '任务编辑（负责人）：标题去首尾空格、优先级更新；普通成员仍被拒', async () => {
+      const r = await api('POST', '/api/task/update', { token: ctx.boss, body: { id: 4, title: '  任务四-已编辑  ', priority: '极高' } });
+      eq(r.status, 200, '负责人编辑任务四');
+      const b = await api('GET', '/api/bootstrap', { token: ctx.boss });
+      const t = b.data.tasks.find(x => x.id === 4);
+      eq(t.title, '任务四-已编辑', '标题 trim');
+      eq(t.priority, '极高', '优先级更新');
+      eq(db.tasks.find(x => x.id === 4).priority, '极高', '已持久化');
+      return '标题 trim、优先级持久化';
+    });
+
+    await test('SRV-17', '删除任务会清理节点/协作/评论/动态，删除后查询 404 且不留孤儿动态', async () => {
+      const add = await api('POST', '/api/task/add', {
+        token: ctx.boss, headers: { 'Idempotency-Key': 'qa-delete-task-key' },
+        body: { title: '待删除任务-C3', owners: [2], nodes: [{ name: '清理节点' }] },
+      });
+      eq(add.status, 200, '创建待删除任务');
+      const id = add.data.task_id;
+      const c = await api('POST', '/api/comment', { token: ctx.zhang, headers: { 'Idempotency-Key': 'qa-delete-comment-key' }, body: { task_id: id, body: '删除前评论' } });
+      eq(c.status, 200, '给待删除任务加评论');
+      const a1 = await api('GET', '/api/activity?task_id=' + id, { token: ctx.boss });
+      eq(a1.status, 200, '删除前任务动态');
+      ok(a1.data.length >= 2, '应有发起与评论动态');
+      const d = await api('POST', '/api/task/delete', { token: ctx.boss, body: { id } });
+      eq(d.status, 200, '数量删除任务');
+      eq(db.tasks.some(t => t.id === id), false, '任务已删');
+      eq(db.nodes.some(n => n.task_id === id), false, '节点已删');
+      eq(db.task_members.some(t => t.task_id === id), false, '协作关系已删');
+      eq(db.comments.some(c => c.task_id === id), false, '评论已删');
+      eq(db.wflog.some(l => l.task_id === id), false, '动态已删');
+      eq((await api('GET', '/api/comments?task_id=' + id, { token: ctx.boss })).status, 404, '删后评论 404');
+      eq((await api('GET', '/api/activity?task_id=' + id, { token: ctx.boss })).status, 404, '删后动态 404');
+      const all = await api('GET', '/api/activity', { token: ctx.boss });
+      ok(all.data.every(x => db.tasks.some(t => t.id === x.task_id)), '全量动态无孤儿');
+      return '5 张表清理完毕；查询 404；全局动态无孤儿';
+    });
+
+    await test('SRV-18', '登录失败节流：同一 IP+姓名 60 秒内第 14 次起 429', async () => {
+      const statuses = [];
+      for (let i = 0; i < 14; i++) {
+        const r = await login('不存在的限流用户', 'wrong');
+        statuses.push(r.r.status);
+      }
+      eq(statuses.slice(0, 13).every(x => x === 401), true, '前 13 次仍 401');
+      eq(statuses[13], 429, '第 14 次 429');
+      return '前 13 次 401，第 14 次 429';
+    });
+  } finally {
+    child.kill();
+    await new Promise(resolve => mock.close(() => resolve()));
+  }
+
+  const pass = results.filter(r => r.status === 'PASS').length;
+  const fail = results.length - pass;
+  fs.writeFileSync(OUT, JSON.stringify({
+    ranAt: new Date().toISOString(), node: process.version,
+    base: 'local mock PostgREST + real app/server.js', total: results.length, pass, fail, results,
+  }, null, 2), 'utf8');
+  console.log(`\nSUMMARY: ${pass}/${results.length} PASS; FAIL=${fail}`);
+  console.log(`artifact: ${path.relative(ROOT, OUT)}`);
+  if (fail) process.exitCode = 1;
+}
+
+module.exports = { resetDb, mockHandler, listen, db };
+
+if (require.main === module) {
+  main().catch(e => {
+    console.error(e && e.stack || e);
+    process.exitCode = 1;
+  });
+}

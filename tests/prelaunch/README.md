@@ -1,0 +1,57 @@
+# 上线前测试脚本
+
+**优先跑本地回归**：以下新脚本只在本机启动内存 PostgREST mock + 真实 `app/server.js`，不连接线上、不读生产口令、不写真实数据。旧的线上脚本仍保留供人工验收，但需要生产测试账号，会产生 `ZZZ_QA_*` 临时数据（当前版本已在本地验证了删除不留孤儿动态）。
+
+## 本地回归（推荐，可重复）
+
+```powershell
+# 服务端：mock 数据库 + 真实 server.js，18 项权限/校验/会话测试
+node tests/prelaunch/server_check.js
+
+# 浏览器 E2E：Playwright Chromium，27 项（含多用户、CSV/XSS、键盘弹层、390px 手机）
+$env:PYTHONIOENCODING='utf-8'
+python tests/prelaunch/ui_regression.py
+
+# 可访问性：axe-core 4.10.2，本地 4 个页面状态（需要联网取 CDN 的 axe-core）
+python tests/prelaunch/a11y_local.py
+
+# 发信器：完全本地假 HTTP API + 假 SMTP，不连接真实 SMTP
+python tests/prelaunch/mail_check.py
+```
+
+| 脚本 | 用途 | 写入范围 |
+| --- | --- | --- |
+| `server_check.js` | 服务端 API 冒烟、认证/会话撤销、多用户越权矩阵、任务存在性、并发幂等 | 仅内存 mock |
+| `mock_stack.js` | 给浏览器测试起本地栈：随机端口 mock PostgREST + 真实 `app/server.js` | 仅内存 mock；不读生产配置 |
+| `ui_regression.py` | 负责人→成员→负责人的 Chromium E2E、共享浏览器交接、XSS/CSV、弹层键盘/焦点、移动端 | 仅内存 mock；结束后停栈 |
+| `a11y_local.py` | axe-core WCAG 2.0/2.1 A/AA 扫描（登录、人员、详情弹层、管理视图） | 只读；本地栈 |
+| `mail_check.py` | 发信器显式模式、dry-run、假 SMTP 发送/确认失败不重复发、HTML 转义 | 临时目录；不连接真实服务 |
+
+产物写入 `qa/artifacts/`。本地测试账号只存在于内存 mock 中，不代表线上账号；不要把这些口令用于线上。
+
+## 旧版线上人工验收脚本
+
+这些脚本针对当前线上地址执行，**仅用于经确认的生产测试时段**；不要把口令写进脚本、报告或提交记录。
+
+```powershell
+$env:WB_QA_BOSS_CODE = '<负责人口令>'
+$env:WB_QA_MEMBER_A_CODE = '<李嘉颖口令>'
+$env:WB_QA_MEMBER_B_CODE = '<唐丽口令>'
+$env:WB_QA_MEMBER_C_CODE = '<刘忠光口令>'
+```
+
+姓名默认取现有测试账号，可用 `*_NAME` 覆盖。
+
+| 脚本 | 用途 | 写入范围 |
+| --- | --- | --- |
+| `api_qa.py` | 线上 API 冒烟、字段校验、多用户隔离与越权矩阵 | 创建并删除一个 `ZZZ_QA_*` 临时任务 |
+| `ui_e2e.py` | 线上 Chromium 端到端、移动端、可访问性观察、CSV/XSS | 创建并删除一个 `ZZZ_QA_*` 临时任务 |
+| `resilience_qa.py` | 线上并发重复提交、异常输入、幂等性（修复后仍需在预发重跑） | 创建并删除两个 `ZZZ_QA_*` 临时任务 |
+| `a11y_axe.py` | 线上 axe-core WCAG A/AA 扫描 | 只读 |
+| `browser_compat.py` | 本机 Microsoft Edge 冒烟（线上） | 只读 |
+
+**数据残留警告（历史线上版本）：** 修复前的服务端在删除任务后会留下指向已删除任务的动态；当前本地 `server_check.js` 已验证删除不留孤儿动态、`/api/comment` 对不存在任务返回 404。线上旧数据是否需清理由有权限的维护者另行评估，测试脚本不负责清理历史数据。`ui_e2e.py` 会把含公式测试串的导出保存为 `task-export.probe.txt`（纯文本），不要把内容粘进表格软件。
+
+## 覆盖边界
+
+本地回归不验证真实 SMTP 收件、Windows 任务计划程序实际触发、Firefox/Safari/WebKit、真机及读屏软件，也不替代容量/压力、弱网/断网、备份恢复或独立预发环境的最终验收。详情见 `qa/prelaunch-report.md`。
