@@ -728,6 +728,114 @@ def main():
             except Exception as e:  # noqa: BLE001
                 print("approval cleanup failed:", e)
 
+            # 管理视图归档口径：已完成默认隐藏、可切换显示（含完成时间）
+            try:
+                bt3 = api_login(BASE, "董理", "boss-code")
+                st_m3, boot_m3 = api(BASE, "/api/bootstrap", token=bt3)
+                bid = None
+                for m in boot_m3.get("members", []):
+                    if m.get("role") == "boss":
+                        bid = m.get("id"); break
+                st_add3, add3 = api(BASE, "/api/task/add", {"title": TAG + "_管理归档", "owners": [bid], "nodes": [{"name": "管理归档节点", "member_id": bid}]}, token=bt3)
+                adm_id = add3.get("task_id") if isinstance(add3, dict) else None
+                st_b4, boot4 = api(BASE, "/api/bootstrap", token=bt3)
+                nd4 = next((n for t in boot4.get("tasks", []) if t.get("id") == adm_id for n in t.get("nodes", [])), None)
+                st_tg4, tg4 = api(BASE, "/api/node/toggle", {"id": nd4["id"], "done": True}, token=bt3) if nd4 else (-1, {})
+                st_b5, boot5 = api(BASE, "/api/bootstrap", token=bt3)
+                adm_done = any(t.get("id") == adm_id and t.get("status") == "done" and t.get("completed_at") for t in boot5.get("tasks", []))
+                adctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                adp = adctx.new_page(); attach(adp, "admin-archive")
+                adp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                adp.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(adp, "董理", "boss-code")
+                wait_app(adp, "负责人视图")
+                close_setup_if_open(adp, "董理-admin")
+                adp.wait_for_timeout(300)
+                click_view(adp, "admin")
+                adp.wait_for_selector("#btnAdminDone", timeout=10000)
+                adp.wait_for_timeout(300)
+                hidden_by_default = adp.locator("#app .atask", has_text=TAG + "_管理归档").count() == 0
+                btn0 = adp.locator("#btnAdminDone")
+                pressed0 = btn0.get_attribute("aria-pressed")
+                label0 = btn0.inner_text()
+                btn0.click()
+                adp.wait_for_timeout(350)
+                shown = adp.locator("#app .atask", has_text=TAG + "_管理归档").count() == 1
+                meta_text = adp.locator("#app .atask", has_text=TAG + "_管理归档").first.inner_text()
+                has_done_meta = ("已完成" in meta_text) and ("完成 " in meta_text)
+                pressed1 = adp.locator("#btnAdminDone").get_attribute("aria-pressed")
+                adp.locator("#btnAdminDone").click()
+                adp.wait_for_timeout(350)
+                rehidden = adp.locator("#app .atask", has_text=TAG + "_管理归档").count() == 0
+                adctx.close()
+                record("UI-36", "管理视图默认隐藏已完成任务、可一键显示（含完成时间）再隐藏", adm_done and hidden_by_default and pressed0 == "false" and "显示已完成" in label0 and shown and has_done_meta and pressed1 == "true" and rehidden, f"done={adm_done} hidden_by_default={hidden_by_default} pressed0={pressed0} label0={label0!r} shown={shown} meta={meta_text[:120]!r} pressed1={pressed1} rehidden={rehidden}", "medium")
+                if adm_id:
+                    api(BASE, "/api/task/delete", {"id": adm_id}, token=bt3)
+            except Exception as e:  # noqa: BLE001
+                record("UI-36", "管理视图默认隐藏已完成任务、可一键显示（含完成时间）再隐藏", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
+
+            # 重开审批 UI：成员取消已完成任务的节点 → 提示需负责人审批 → 负责人面板见「重开申请」并批准 → 任务退回进行中
+            try:
+                bt2 = api_login(BASE, "董理", "boss-code")
+                st_m2, boot_m2 = api(BASE, "/api/bootstrap", token=bt2)
+                zid = lid = None
+                for m in boot_m2.get("members", []):
+                    if m.get("name") == "张三": zid = m.get("id")
+                    if m.get("name") == "李四": lid = m.get("id")
+                st_c, created = api(BASE, "/api/task/add", {"title": TAG + "_重开审批", "owners": [zid], "nodes": [{"name": "重开验证节点", "member_id": lid}]}, token=bt2)
+                ro_id = created.get("task_id") if isinstance(created, dict) else None
+                st_b2, boot2 = api(BASE, "/api/bootstrap", token=bt2)
+                nd2 = next((n for t in boot2.get("tasks", []) if t.get("id") == ro_id for n in t.get("nodes", [])), None)
+                st_tg2, tg2 = api(BASE, "/api/node/toggle", {"id": nd2["id"], "done": True}, token=bt2) if nd2 else (-1, {})
+                st_b3, boot3 = api(BASE, "/api/bootstrap", token=bt2)
+                ro_done = any(t.get("id") == ro_id and t.get("status") == "done" for t in boot3.get("tasks", []))
+                rctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                rp = rctx.new_page(); attach(rp, "reopen-member")
+                rp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                rp.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(rp, "李四", "lisi-code")
+                wait_app(rp, "个人视图")
+                close_setup_if_open(rp, "李四-reopen")
+                rp.wait_for_timeout(300)
+                rp.locator("#app .archhd").first.click()
+                rp.wait_for_timeout(350)
+                rtask = rp.locator("#app .task", has_text=TAG + "_重开审批").first
+                rtask.locator(".tt.clkrow").click()
+                rp.wait_for_selector("#mDetail.on", timeout=10000)
+                cb = rp.locator("#mDetail .node", has_text="重开验证节点").locator("input[type=checkbox]").first
+                cb.uncheck()
+                rp.wait_for_timeout(700)
+                dlg_msg = next((d["message"] for d in reversed(DIALOGS) if "重开" in d.get("message", "")), "")
+                ro_alert = "负责人" in dlg_msg and "重开" in dlg_msg
+                st_a2, appr2 = api(BASE, "/api/approvals", token=bt2)
+                pend2 = [a for a in (appr2 if isinstance(appr2, list) else []) if a.get("kind") == "reopen" and a.get("task_id") == ro_id and a.get("status") == "pending"]
+                st_b6, boot6 = api(BASE, "/api/bootstrap", token=bt2)
+                ro_still_done = any(t.get("id") == ro_id and t.get("status") == "done" for t in boot6.get("tasks", []))
+                rctx.close()
+                bctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                bp = bctx.new_page(); attach(bp, "reopen-boss")
+                bp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                bp.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(bp, "董理", "boss-code")
+                wait_app(bp, "负责人视图")
+                close_setup_if_open(bp, "董理-reopen")
+                bp.wait_for_timeout(300)
+                bp.locator("#btnAppr").click()
+                bp.wait_for_selector("#mAppr.on", timeout=10000)
+                bp.wait_for_function("(tag) => { const el = document.querySelector('#apprList'); return !!(el && el.innerText.includes(tag + '_重开审批') && el.innerText.includes('重开申请')); }", arg=TAG, timeout=15000)
+                rcard = bp.locator("#apprList .rmt", has_text=TAG + "_重开审批").first
+                card_text = rcard.inner_text()
+                ro_card = ("重开申请" in card_text) and ("申请重开节点：重开验证节点" in card_text)
+                rcard.locator("button", has_text="批准").first.click()
+                bp.wait_for_function("(id) => DATA.tasks.some(t => t.id === id && t.status === 'doing')", arg=ro_id, timeout=15000)
+                ro_approved = True
+                bctx.close()
+                record("UI-37", "成员取消已完成任务节点转「重开申请」提示，负责人审批面板可见节点名并批准后任务退回进行中", ro_done and ro_alert and len(pend2) == 1 and ro_still_done and ro_card and ro_approved, f"done={ro_done} alert={ro_alert} msg={dlg_msg[:60]!r} pend={len(pend2)} still_done={ro_still_done} card={card_text[:160]!r} approved={ro_approved}", "high")
+                if ro_id:
+                    api(BASE, "/api/task/delete", {"id": ro_id}, token=bt2)
+            except Exception as e:  # noqa: BLE001
+                record("UI-37", "成员取消已完成任务节点转「重开申请」提示，负责人审批面板可见节点名并批准后任务退回进行中", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
             browser.close()
     finally:
         save_results()

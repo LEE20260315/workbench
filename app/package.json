@@ -1,6 +1,6 @@
 {
   "name": "admin-logistics-workbench",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "行政后勤部门工作台：进度可视化 + 协作 + 每日提醒（邮箱/微信兜底）",
   "main": "server.js",

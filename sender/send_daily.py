@@ -175,6 +175,64 @@ def state_key(today, member_id, channel="email"):
     return "%s|%s|%s" % (today, int(member_id), channel)
 
 
+class _Tee:
+    """把标准输出同时写到屏幕与日志文件；写日志失败不影响发信。"""
+
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, s):
+        for st in self.streams:
+            try:
+                st.write(s)
+            except Exception:
+                pass
+        return len(s) if s else 0
+
+    def flush(self):
+        for st in self.streams:
+            try:
+                st.flush()
+            except Exception:
+                pass
+
+
+def log_path_for(cfg):
+    p = cfg.get("log_file") or "send_log.txt"
+    return p if os.path.isabs(p) else os.path.join(HERE, p)
+
+
+def run_with_log(cfg):
+    """正式入口（__main__）：本次运行的完整输出追加到 send_log.txt，便于事后排查 0 发送/跳过原因。"""
+    path = log_path_for(cfg)
+    try:
+        # 简单轮转：超过 512KB 保留上一份
+        if os.path.exists(path) and os.path.getsize(path) > 512 * 1024:
+            old = path + ".old"
+            if os.path.exists(old):
+                os.remove(old)
+            os.replace(path, old)
+        f = open(path, "a", encoding="utf-8")
+    except Exception:
+        return main()
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    f.write("\n===== %s 开始 =====\n" % stamp)
+    f.flush()
+    orig_out, orig_err = sys.stdout, sys.stderr
+    sys.stdout = _Tee(orig_out, f)
+    sys.stderr = _Tee(orig_err, f)
+    try:
+        code = main()
+        sys.stdout.write("===== 结束，退出码：%s =====\n" % code)
+        return code
+    finally:
+        sys.stdout, sys.stderr = orig_out, orig_err
+        try:
+            f.close()
+        except Exception:
+            pass
+
+
 def prune_state(state, today):
     try:
         keep_from = date.fromisoformat(today) - timedelta(days=7)
@@ -224,6 +282,8 @@ def main(argv=None):
     print("登录成功：%s；今日待发送：%d 人" % (c["boss_name"], len(items)))
     for it in items:
         print("   -", it.get("name"), it.get("email"))
+    for ex in (pend.get("excluded") or []):
+        print("   [未列入发送清单] %s：%s" % (ex.get("name"), ex.get("reason")))
 
     if mode == "test":
         to = c.get("owner_email") or c.get("smtp_user")
@@ -414,4 +474,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    _cfg = None
+    try:
+        _cfg = load_cfg()
+    except Exception:
+        pass
+    sys.exit(run_with_log(_cfg or {}))

@@ -761,10 +761,13 @@ async function main() {
       eq(rej.status, 200, '驳回成功');
       eq(rej.data.status, 'rejected', '状态 rejected');
       ok(!db.tasks.some(t => t.title === '张三协作请求'), '被驳回的发布未落库');
-      // 批准完结：任务3 done
+      // 批准完结：任务3的节点尚未全部完成 → 申请失效，任务不得误归档（P1-2）
       const fc = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: ctx.zhangCompleteAppr, action: 'approve' } });
-      eq(fc.status, 200, '批准完结成功');
-      eq(db.tasks.find(t => t.id === 3).status, 'done', '任务3已完结');
+      eq(fc.status, 409, '节点未全部完成时批准完结被拒');
+      eq(fc.data.code, 'NODES_NOT_DONE', '返回 NODES_NOT_DONE');
+      eq(db.tasks.find(t => t.id === 3).status !== 'done', true, '任务3未被误归档');
+      const inv = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.id === ctx.zhangCompleteAppr);
+      eq(inv && inv.status, 'invalid', '完结申请置为已失效');
       eq((await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: ctx.zhangCompleteAppr, action: 'approve' } })).status, 409, '已处理申请防重复');
       // 撤回后不可批准
       const nw = await api('POST', '/api/task/add', { token: ctx.zhang, headers: { 'Idempotency-Key': 'qa-appr-add-2' }, body: { title: '张三撤回测试', owners: [2], collaborators: [4] } });
@@ -792,7 +795,7 @@ async function main() {
       eq(db.nodes.filter(n => n.task_id === ap.data.task_id).length, 2, '节点已创建');
       const wf = db.wflog.filter(l => l.task_id === ap.data.task_id && String(l.action).indexOf('发起任务') === 0);
       ok(wf.length === 1 && wf[0].actor === '张三' && String(wf[0].action).includes('审核人'), '动态归属申请人并注明审核人');
-      return '驳回不落库；批准完结/删除/发布生效；撤回防重；级联清理完整';
+      return '驳回不落库；节点未完成时完结申请失效；批准删除/发布生效；撤回防重；级联清理完整';
     });
 
     await test('SRV-22', '节点驱动状态：勾完自动完结/转审批，重开自动退回，完结审核中不再算逾期提醒', async () => {
@@ -840,12 +843,186 @@ async function main() {
       eq(db.tasks.find(t => t.id === nid).status, 'done', '批准后任务 done');
       const b2 = await api('GET', '/api/bootstrap', { token: ctx.zhang });
       eq(b2.data.tasks.find(t => t.id === nid).closing, false, '批准后 closing 清除');
-      // 重开节点 → 自动退回 doing
+      // 重开节点：协作人（非任务负责人）在任务已完成后取消勾选 → 转重开申请，任务保持 done
       g = await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nds.find(n => n.member_id === 3).id, done: false } });
-      eq(db.tasks.find(t => t.id === nid).status, 'doing', '重开节点已完成任务自动退回 doing');
+      eq(g.status, 200, '李四申请重开节点');
+      eq(g.data.pending, true, '重开转审批');
+      eq(g.data.kind, 'reopen', '返回 reopen');
+      eq(db.tasks.find(t => t.id === nid).status, 'done', '审批前任务仍 done');
+      const nodeB = nds.find(n => n.member_id === 3);
+      eq(db.nodes.find(n => n.id === nodeB.id).done, true, '审批前节点仍完成');
+      const b3 = await api('GET', '/api/approvals', { token: ctx.boss });
+      const ra = b3.data.find(a => a.kind === 'reopen' && a.status === 'pending' && +a.task_id === nid);
+      ok(ra && ra.summary && ra.summary.node_name === '联动节点乙', '重开申请带节点摘要');
+      // 重复申请去重
+      const dup = await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nodeB.id, done: false } });
+      eq(dup.data.dup, true, '重复重开申请去重');
+      eq(dup.data.approval_id, ra.id, '去重返回同一申请');
+      // 驳回重开：任务保持 done、节点保持完成
+      let rj = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: ra.id, action: 'reject', note: '暂不重开' } });
+      eq(rj.status, 200, '驳回重开申请');
+      eq(db.tasks.find(t => t.id === nid).status, 'done', '驳回后任务仍 done');
+      eq(db.nodes.find(n => n.id === nodeB.id).done, true, '驳回后节点仍完成');
+      // 再次申请并批准：节点重开、任务退回 doing、completed_at 清空
+      g = await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nodeB.id, done: false } });
+      eq(g.data.pending, true, '再次提交重开申请');
+      const ra2 = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.kind === 'reopen' && a.status === 'pending' && +a.task_id === nid);
+      ok(ra2 && ra2.id !== ra.id, '新重开申请生效');
+      const rr = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: ra2.id, action: 'approve' } });
+      eq(rr.status, 200, '批准重开');
+      eq(db.tasks.find(t => t.id === nid).status, 'doing', '重开后任务 doing');
+      eq(db.tasks.find(t => t.id === nid).completed_at, null, '重开后 completed_at 清空');
+      eq(db.nodes.find(n => n.id === nodeB.id).done, false, '节点已重开');
       const dl = await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: nid } });
       eq(dl.status, 200, '清理测试任务');
-      return '单人自动完结/退回；协作自动转完结审批并撤回/重提；closing 标记与提醒排除正确';
+      return '单人自动完结/退回；协作自动转完结审批并撤回/重提；closing 标记与提醒排除正确；协作人重开须审批且驳回/批准行为正确';
+    });
+
+    await test('SRV-23', '负责人直接完结关闭待审完结申请；任务负责人可直接重开节点；completed_at 随状态写入/清空', async () => {
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '负责人直完结测试', owners: [2], collaborators: [3], nodes: [{ name: '直完结节点甲', member_id: 2 }, { name: '直完结节点乙', member_id: 3 }] } });
+      eq(add.status, 200, '负责人建协作任务');
+      const nid = add.data.task_id;
+      const nds = db.nodes.filter(n => n.task_id === nid);
+      let g = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: nds.find(n => n.member_id === 2).id, done: true } });
+      eq(g.data.task_status, 'doing', '部分完成转进行中');
+      g = await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nds.find(n => n.member_id === 3).id, done: true } });
+      eq(g.data.pending, true, '协作人勾完最后节点转完结审批');
+      const appr = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === nid);
+      ok(appr, '待审完结申请存在');
+      // P1-3：负责人直接置为已完成 → 待审完结申请自动关闭为 approved
+      const direct = await api('POST', '/api/task/status', { token: ctx.boss, body: { id: nid, status: 'done' } });
+      eq(direct.status, 200, '负责人直接完结');
+      const td = db.tasks.find(t => t.id === nid);
+      eq(td.status, 'done', '任务 done');
+      ok(td.completed_at, '直接完结写入 completed_at');
+      const ap = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.id === appr.id);
+      eq(ap && ap.status, 'approved', '待审完结申请自动关闭为 approved');
+      // 幂等：再次置 done 不报错、不覆盖完成时间
+      const firstCompleted = td.completed_at;
+      const again = await api('POST', '/api/task/status', { token: ctx.boss, body: { id: nid, status: 'done' } });
+      eq(again.status, 200, '重复置 done 幂等');
+      eq(db.tasks.find(t => t.id === nid).completed_at, firstCompleted, 'completed_at 不被覆盖');
+      // P1-1：任务负责人（非 boss）可直接重开自己负责的已完成任务节点
+      const own = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: nds.find(n => n.member_id === 2).id, done: false } });
+      eq(own.status, 200, '任务负责人直接重开节点');
+      eq(own.data.pending, false, '负责人重开不转审批');
+      eq(db.tasks.find(t => t.id === nid).status, 'doing', '负责人重开后任务退回 doing');
+      eq(db.tasks.find(t => t.id === nid).completed_at, null, '负责人重开后 completed_at 清空');
+      // 再勾回：非 boss 负责人 + 协作任务 → 转完结审批；批准后 done 且写入完成时间
+      g = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: nds.find(n => n.member_id === 2).id, done: true } });
+      eq(g.data.pending, true, '再勾回转完结审批');
+      const appr2 = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === nid);
+      ok(appr2 && appr2.id !== appr.id, '生成新完结申请');
+      const ok2 = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: appr2.id, action: 'approve' } });
+      eq(ok2.status, 200, '批准完结');
+      const td2 = db.tasks.find(t => t.id === nid);
+      eq(td2.status, 'done', '批准后 done');
+      ok(td2.completed_at, '批准完结写入 completed_at');
+      const dl = await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: nid } });
+      eq(dl.status, 200, '清理测试任务');
+      return '负责人直接完结关闭待审申请；负责人可直接重开节点；completed_at 写入/清空正确';
+    });
+
+    await test('SRV-24', '节点未全部完成时完结审批失效（P1-2）：直接勾选场景与 status 场景一致', async () => {
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '完结失效守卫测试', owners: [2], collaborators: [3], nodes: [{ name: '守卫节点甲', member_id: 2 }, { name: '守卫节点乙', member_id: 3 }] } });
+      const nid = add.data.task_id;
+      const nds = db.nodes.filter(n => n.task_id === nid);
+      await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nds.find(n => n.member_id === 3).id, done: true } });
+      // 主办人张三通过 status 申请完结（节点甲未完成）→ 生成 pending complete
+      const req = await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: nid, status: 'done' } });
+      eq(req.status, 200, '主办人申请完结');
+      eq(req.data.pending, true, '转完结审批');
+      const appr = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === nid);
+      ok(appr, '待审完结申请存在');
+      const bad = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: appr.id, action: 'approve' } });
+      eq(bad.status, 409, '节点未完成批准被拒');
+      eq(bad.data.code, 'NODES_NOT_DONE', 'code NODES_NOT_DONE');
+      eq(db.tasks.find(t => t.id === nid).status, 'doing', '任务状态未变（未被误完结）');
+      const ap = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.id === appr.id);
+      eq(ap && ap.status, 'invalid', '申请失效');
+      eq((await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: appr.id, action: 'approve' } })).status, 409, '失效申请不可再批');
+      // 节点补齐后重新申请 → 批准成功
+      await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: nds.find(n => n.member_id === 2).id, done: true } });
+      const req2 = await api('POST', '/api/task/status', { token: ctx.zhang, body: { id: nid, status: 'done' } });
+      eq(req2.data.pending, true, '节点补齐后重新申请');
+      const appr2 = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === nid);
+      ok(appr2 && appr2.id !== appr.id, '生成新申请');
+      const good = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: appr2.id, action: 'approve' } });
+      eq(good.status, 200, '节点补齐后批准成功');
+      eq(db.tasks.find(t => t.id === nid).status, 'done', '任务 done');
+      eq((await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: nid } })).status, 200, '清理测试任务');
+      return '节点未完成时审批 409+invalid；补齐节点后新申请可批准';
+    });
+
+    await test('SRV-25', '超 24 小时待审完结申请进入负责人提醒（P2-3）', async () => {
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '久悬完结审批测试', owners: [2], collaborators: [3], nodes: [{ name: '久悬节点甲', member_id: 2 }, { name: '久悬节点乙', member_id: 3 }] } });
+      const nid = add.data.task_id;
+      const nds = db.nodes.filter(n => n.task_id === nid);
+      await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: nds.find(n => n.member_id === 2).id, done: true } });
+      await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nds.find(n => n.member_id === 3).id, done: true } });
+      const appr = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === nid);
+      ok(appr, '待审完结申请存在');
+      // 刚创建的申请不应触发超时提醒
+      const fresh = await api('GET', '/api/reminders/preview', { token: ctx.boss });
+      eq((fresh.data.items.find(i => i.member_id === 1)?.entries || []).some(e => e.type === 'approval'), false, '刚创建不触发超时提醒');
+      // 把申请 created_at 改到 25 小时前
+      const row = db.settings.find(r => r.key === 'approval:' + appr.id);
+      ok(row, '找到申请存储行');
+      const rec = JSON.parse(row.value);
+      rec.created_at = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+      row.value = JSON.stringify(rec);
+      const bossRem = await api('GET', '/api/reminders/preview', { token: ctx.boss });
+      const be = (bossRem.data.items.find(i => i.member_id === 1)?.entries || []).find(e => e.type === 'approval');
+      ok(be, '负责人提醒出现审批条目');
+      eq(be.count, 1, '审批条目计数');
+      eq(be.overdue, true, '审批条目标记 overdue');
+      ok(be.titles && be.titles.includes('久悬完结审批测试'), '条目含待审任务标题');
+      const content = bossRem.data.items.find(i => i.member_id === 1).content;
+      ok(content.includes('完结申请待审批已超过 24 小时') && content.includes('久悬完结审批测试'), '提醒正文包含超时审批');
+      const memRem = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      eq((memRem.data.items.find(i => i.member_id === 2)?.entries || []).some(e => e.type === 'approval'), false, '普通成员不收审批提醒');
+      eq((await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: appr.id, action: 'reject' } })).status, 200, '驳回清理');
+      eq((await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: nid } })).status, 200, '清理测试任务');
+      return '超 24h 待审完结申请进入负责人提醒（含标题/计数/正文）；成员不收；新申请不触发';
+    });
+
+    await test('SRV-26', '登出吊销持久化：token_revoke 写入 settings；重启后的新进程仍拒绝旧令牌（P2-4）', async () => {
+      const w = await token('王五', 'wangwu-code');
+      eq((await api('GET', '/api/bootstrap', { token: w })).status, 200, '登出前王五令牌可用');
+      eq((await api('POST', '/api/logout', { token: w })).status, 200, '王五登出');
+      const rows = db.settings.filter(r => String(r.key || '').startsWith('token_revoke:'));
+      ok(rows.length >= 1, '吊销记录写入 settings');
+      ok(rows.some(r => { try { return JSON.parse(r.value).exp > Date.now(); } catch (e) { return false; } }), '吊销记录带未过期 exp');
+      // 新起一个真实 server.js 进程（模拟重启，内存 REVOKED 为空）指向同一 mock 库
+      const probe2 = net.createServer();
+      const port2 = await listen(probe2, 0);
+      await new Promise(r => probe2.close(r));
+      const base2 = `http://127.0.0.1:${port2}`;
+      const child2 = spawn(process.execPath, [path.join(ROOT, 'app', 'server.js')], {
+        cwd: ROOT,
+        env: Object.assign({}, process.env, { PORT: String(port2), HOST: '127.0.0.1', SUPABASE_URL: `http://127.0.0.1:${mockPort}`, SUPABASE_ANON_KEY: 'local-anon-key', PUBLIC_URL: 'https://test.local' }),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let logs2 = '';
+      child2.stdout.on('data', d => logs2 += String(d));
+      child2.stderr.on('data', d => logs2 += String(d));
+      try {
+        let up = false;
+        for (let i = 0; i < 100; i++) {
+          if (child2.exitCode != null) throw new Error('second server exited early: ' + logs2);
+          try { const r = await fetch(base2 + '/index.html'); if (r.ok) { up = true; break; } } catch (_) {}
+          await sleep(100);
+        }
+        if (!up) throw new Error('second server did not start: ' + logs2);
+        const rr = await fetch(base2 + '/api/bootstrap', { headers: { Authorization: 'Bearer ' + w } });
+        eq(rr.status, 401, '重启后旧令牌仍 401');
+        const login2 = await fetch(base2 + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '王五', code: 'wangwu-code' }) });
+        eq(login2.status, 200, '重启后正常登录可用');
+      } finally {
+        child2.kill();
+        await sleep(150);
+      }
+      return '吊销记录持久化到 settings；重启后的新进程仍返回 401';
     });
   } finally {
     child.kill();

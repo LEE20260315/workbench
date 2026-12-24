@@ -79,8 +79,9 @@ async function verifyToken(token) {
   if (sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
   try { const p = JSON.parse(Buffer.from(body, 'base64url').toString()); if (p.e && p.e < Date.now()) return null; if (p.r && !p.role) p.role = p.r; return p; } catch { return null; }
 }
-// 令牌吊销表(内存, 单实例): 退出后旧令牌立即失效。重启后以口令/角色/停用的数据库校验兜底。
+// 令牌吊销表: 内存 + settings 持久化（token_revoke:<digest>），服务重启后仍保持退出吊销。
 const REVOKED = new Map();
+const REVOKED_PREFIX = 'token_revoke:';
 function readToken(req) {
   const a = req.headers['authorization'] || '';
   return a.startsWith('Bearer ') ? a.slice(7) : (new URL(req.url, 'http://x').searchParams.get('t'));
@@ -92,10 +93,29 @@ function isRevoked(token) {
   if (exp <= Date.now()) { REVOKED.delete(k); return false; }
   return true;
 }
-function revokeToken(token, exp) {
+async function hydrateRevocations() {
+  try {
+    const rows = await getRows('settings', `key=like.${encodeURIComponent(REVOKED_PREFIX + '*')}&select=key,value`);
+    const now = Date.now();
+    for (const r of rows) {
+      const k = String(r.key || '').slice(REVOKED_PREFIX.length);
+      let exp = 0; try { exp = +(JSON.parse(r.value).exp || 0); } catch (e) { exp = 0; }
+      if (k && exp > now) REVOKED.set(k, exp);
+      else { try { await del('settings', `key=eq.${encodeURIComponent(r.key)}`); } catch (e) {} }
+    }
+  } catch (e) { console.error('[revoke-hydrate]', e && e.message || e); }
+}
+async function revokeToken(token, exp) {
   const now = Date.now();
   for (const [k, v] of REVOKED) if (v <= now) REVOKED.delete(k);
-  REVOKED.set(tokenDigest(token), Math.min(+exp || now + TOKEN_TTL, now + TOKEN_TTL));
+  const digest = tokenDigest(token);
+  const until = Math.min(+exp || now + TOKEN_TTL, now + TOKEN_TTL);
+  REVOKED.set(digest, until);
+  const key = REVOKED_PREFIX + digest, value = JSON.stringify({ exp: until });
+  try {
+    const up = await patch('settings', `key=eq.${encodeURIComponent(key)}`, { value });
+    if (!up || !up.length) await post('settings', [{ key, value }]);
+  } catch (e) { console.error('[revoke-persist]', e && e.message || e); }
 }
 async function credentialVersion(codeHash) {
   const secret = await getSecret();
@@ -232,7 +252,7 @@ async function canSetPriority(v, taskId) {
 // 申请记录存 settings（key=approval:<id>，不新增表/列）。kind: publish|delete|complete。
 // 规则：只涉及申请人本人 → 直接生效；涉及其他同事 → 负责人(董理)审批后生效。
 const APPR_PREFIX = 'approval:';
-const APPR_KINDS = ['publish', 'delete', 'complete'];
+const APPR_KINDS = ['publish', 'delete', 'complete', 'reopen'];
 const TASK_STATUSES = ['todo', 'doing', 'review', 'done'];
 function parseAppr(raw) {
   try { const o = JSON.parse(String(raw || '')); return o && typeof o === 'object' && o.id && o.kind ? o : null; } catch { return null; }
@@ -258,13 +278,13 @@ async function casAppr(rec, next) {
   return !!(out && out.length);
 }
 async function saveApproval(a) { await post('settings', [{ key: APPR_PREFIX + a.id, value: JSON.stringify(a) }]); }
-async function createTaskApproval(v, kind, t, d) {
+async function createTaskApproval(v, kind, t, d, payload) {
   const a = {
     id: newApprId(), kind, task_id: t ? +t.id : null,
     title: t ? t.title : String((d && d.title) || '').slice(0, 200),
     requester_id: +v.m, requester_name: v.n || '', status: 'pending',
     created_at: new Date().toISOString(),
-    payload: kind === 'publish' ? d : null,
+    payload: kind === 'publish' ? d : (payload || null),
   };
   await saveApproval(a);
   return a;
@@ -293,6 +313,10 @@ function apprPublic(a, withSummary) {
       due_date: d.due_date || null, priority: d.priority || '中', category: d.category || '',
     };
   }
+  if (withSummary && a.kind === 'reopen') {
+    const pl = a.payload || {};
+    p.summary = { node_name: pl.node_name || '', target_status: pl.status || '' };
+  }
   return p;
 }
 // 任务是否只涉及 me 一人（主办唯一且是本人、无协作人、节点不指派他人）
@@ -300,6 +324,23 @@ function taskSolo(t, me) {
   return (t.owners || []).length === 1 && +t.owners[0] === +me
     && !(t.collaborators || []).length
     && (t.nodes || []).every(n => !n.member_id || +n.member_id === +me);
+}
+async function isTaskOwner(v, taskId) {
+  if (!v) return false;
+  if (v.role === 'boss') return true;
+  const tm = await getRows('task_members', `task_id=eq.${+taskId}`);
+  return tm.some(x => x.is_owner === true && +x.member_id === +v.m);
+}
+// 把某任务仍待审的完结申请统一置为 status（approved/withdrawn/invalid），备注 note。
+async function closePendingComplete(taskId, status, note, by, exceptId) {
+  for (const a of (await getApprovals())) {
+    if (a.status !== 'pending' || a.kind !== 'complete' || +a.task_id !== +taskId) continue;
+    if (exceptId && a.id === exceptId) continue;
+    try {
+      const rec = await findAppr(a.id);
+      if (rec) await casAppr(rec, { ...a, status, note: note || '', resolved_at: new Date().toISOString(), resolved_by: by || '' });
+    } catch (e) {}
+  }
 }
 // 节点勾选/重开后同步任务状态（方案 A）：
 // - 勾选：全部节点完成 → 负责人或仅涉本人则直接完结；涉他人则自动替勾选人提交完结申请（已有待审申请则不重复）。
@@ -322,33 +363,31 @@ async function syncTaskAfterNodeToggle(v, taskId, checked) {
       }
       return { status: t.status, pending: false };
     }
-    if (t.status === 'done') return { status: 'done', pending: false };
+    if (t.status === 'done') {
+      if (!t.completed_at) await patch('tasks', `id=eq.${tid}`, { completed_at: new Date().toISOString() });
+      return { status: 'done', pending: false };
+    }
     const tm = await getRows('task_members', `task_id=eq.${tid}`);
     const owners = tm.filter(x => x.is_owner === true).map(x => +x.member_id);
     const collaborators = tm.filter(x => x.is_owner !== true).map(x => +x.member_id);
     if (v.role === 'boss' || taskSolo({ ...t, owners, collaborators, nodes }, +v.m)) {
-      await patch('tasks', `id=eq.${tid}`, { status: 'done' });
+      await patch('tasks', `id=eq.${tid}`, { status: 'done', completed_at: new Date().toISOString() });
       await logActivity(tid, +v.m, v.n, '节点全部完成，任务自动完结');
+      await closePendingComplete(tid, 'approved', '负责人直接完结', v.n || '');
       return { status: 'done', pending: false };
     }
     const pendingComplete = (await getApprovals()).find(a => a.status === 'pending' && a.kind === 'complete' && +a.task_id === tid);
-    if (pendingComplete) return { status: t.status, pending: true, approval_id: pendingComplete.id };
+    if (pendingComplete) return { status: t.status, pending: true, approval_id: pendingComplete.id, kind: 'complete' };
     const a = await createTaskApproval(v, 'complete', t);
     await logActivity(tid, +v.m, v.n, '节点全部完成，自动提交完结申请（待负责人审批）');
-    return { status: t.status, pending: true, approval_id: a.id };
+    return { status: t.status, pending: true, approval_id: a.id, kind: 'complete' };
   }
   if (t.status === 'done' || t.status === 'review') {
-    await patch('tasks', `id=eq.${tid}`, { status: 'doing' });
+    await patch('tasks', `id=eq.${tid}`, { status: 'doing', completed_at: null });
     await logActivity(tid, +v.m, v.n, '重开节点，任务自动退回进行中');
     status = 'doing';
   }
-  for (const a of (await getApprovals())) {
-    if (a.status !== 'pending' || a.kind !== 'complete' || +a.task_id !== tid) continue;
-    try {
-      const rec = await findAppr(a.id);
-      if (rec) await casAppr(rec, { ...a, status: 'withdrawn', resolved_at: new Date().toISOString(), resolved_by: v.n || '' });
-    } catch (e) {}
-  }
+  await closePendingComplete(tid, 'withdrawn', '节点重开，申请撤回', v.n || '');
   return { status, pending: false };
 }
 // 从请求体构造规范化任务草稿；节点未指派时默认归主办人
@@ -480,7 +519,9 @@ async function computeReminders(v) {
   const mine = await assemble();
   const today = bjDate(); const warn = addDays(today, 1);
   const pool = v && v.role !== 'boss' ? mine.members.filter(m => m.id === +v.m) : mine.members;
-  const closingIds = new Set((await getApprovals()).filter(a => a.status === 'pending' && a.kind === 'complete' && a.task_id).map(a => +a.task_id));
+  const allAppr = await getApprovals();
+  const closingIds = new Set(allAppr.filter(a => a.status === 'pending' && a.kind === 'complete' && a.task_id).map(a => +a.task_id));
+  const staleBefore = Date.now() - 24 * 3600 * 1000;
   const items = [];
   for (const m of pool) {
     const entries = [];
@@ -498,10 +539,16 @@ async function computeReminders(v) {
       }
       if (t.owners.includes(m.id) && t.due_date && t.due_date < today) entries.push({ type: 'task', cat: t.category || '任务', task: t.title, tag: `整体已逾期${diff(today, t.due_date)}天`, overdue: true });
     }
+    if (m.role === 'boss') {
+      const stale = allAppr.filter(a => a.status === 'pending' && a.kind === 'complete' && a.created_at && Date.parse(a.created_at) < staleBefore);
+      if (stale.length) entries.push({ type: 'approval', cat: '审批', task: '完结申请待审批', count: stale.length, titles: stale.map(a => a.title || ('#' + a.task_id)), tag: '已超24小时', overdue: true });
+    }
     if (entries.length) {
       const plain = entries.map(e => e.type === 'node'
         ? `· [${e.cat}] ${e.task}\n      「${e.node}」 — ${e.tag}`
-        : `· [${e.cat}] ${e.task} — ${e.tag}（你负责）`).join('\n\n');
+        : e.type === 'approval'
+          ? `· [${e.cat}] ${e.count} 项完结申请待审批已超过 24 小时：${e.titles.join('、')}`
+          : `· [${e.cat}] ${e.task} — ${e.tag}（你负责）`).join('\n\n');
       items.push({
         member_id: m.id, name: m.name, email: m.email, wechat_notify: !!m.wechat_notify, entries,
         content: `【行政后勤工作台】${m.name}，${today}。以下 ${entries.length} 项需要你跟进：\n\n${plain}\n\n────────────\n打开工作台查看并勾选完成：${SITE_URL}\n（勾选完成后，次日不再提醒该项）`
@@ -515,7 +562,13 @@ async function pendingForSend() {
   const sent = await getRows('reminders', `run_date=eq.${today}&channel=eq.email&status=eq.sent&select=member_id`);
   const set = new Set(sent.map(r => String(r.member_id)));
   const isReal = e => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && !/@example\.com$/i.test(e);
-  return { today, items: items.filter(i => isReal(i.email) && !set.has(String(i.member_id))) };
+  // excluded：今日有待提醒条目、但没进入发送清单的人及原因（供发信器/负责人排查“今天为什么 0 封”）。
+  const excluded = [];
+  for (const i of items) {
+    if (!isReal(i.email)) excluded.push({ member_id: i.member_id, name: i.name, reason: i.email ? '邮箱格式无效或为示例地址' : '未填写邮箱' });
+    else if (set.has(String(i.member_id))) excluded.push({ member_id: i.member_id, name: i.name, reason: '今日已发送并确认' });
+  }
+  return { today, items: items.filter(i => isReal(i.email) && !set.has(String(i.member_id))), excluded };
 }
 
 // ---- 静态 ----
@@ -591,7 +644,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/logout') {
       const token = readToken(req);
       if (token) {
-        try { const pld = await verifyToken(token); if (pld) revokeToken(token, pld.e); } catch (e) { console.error('[logout]', e && e.message || e); }
+        try { const pld = await verifyToken(token); if (pld) await revokeToken(token, pld.e); } catch (e) { console.error('[logout]', e && e.message || e); }
       }
       return json(res, 200, { ok: true });
     }
@@ -668,13 +721,24 @@ const server = http.createServer(async (req, res) => {
       const nds = await getRows('nodes', `id=eq.${b.id}`);
       if (!nds[0]) return json(res, 404, { error: '节点不存在' });
       if (!isBoss && nds[0].member_id !== +v.m) return json(res, 403, { error: '只能操作自己的节点' });
+      // P1-1：重开已完结任务里的节点，非负责人须负责人审批，不得单方面把任务退回。
+      if (b.done === false && !isBoss) {
+        const tr = (await getRows('tasks', `id=eq.${+nds[0].task_id}&select=id,title,status`))[0];
+        if (tr && tr.status === 'done' && !(await isTaskOwner(v, tr.id))) {
+          const dup = (await getApprovals()).find(a => a.kind === 'reopen' && a.status === 'pending' && +a.task_id === +tr.id && +a.requester_id === +v.m);
+          if (dup) return json(res, 200, { ok: true, pending: true, kind: 'reopen', approval_id: dup.id, dup: true });
+          const a = await createTaskApproval(v, 'reopen', tr, null, { node_id: +nds[0].id, node_name: nds[0].name, status: 'doing' });
+          await logActivity(tr.id, +v.m, v.n, '申请重开已完结任务（节点：' + nds[0].name + '），待负责人审批');
+          return json(res, 200, { ok: true, pending: true, kind: 'reopen', approval_id: a.id });
+        }
+      }
       const lk = await beginTaskWrite(v, nds[0].task_id, b.lock_token);
       if (lk.error) return json(res, lk.error.status, lk.error.body);
       try {
         const upd = (await patch('nodes', `id=eq.${b.id}`, { done: !!b.done, done_at: b.done ? new Date().toISOString() : null }))[0];
         logActivity(nds[0].task_id, +v.m, v.n, (b.done ? '完成节点：' : '重开节点：') + nds[0].name);
         const sync = await syncTaskAfterNodeToggle(v, nds[0].task_id, !!b.done);
-        return json(res, 200, { ...upd, task_status: sync.status, pending: !!sync.pending, approval_id: sync.approval_id || null });
+        return json(res, 200, { ...upd, task_status: sync.status, pending: !!sync.pending, approval_id: sync.approval_id || null, kind: sync.kind || null });
       } finally {
         if (!lk.external) await lk.release();
       }
@@ -729,15 +793,19 @@ const server = http.createServer(async (req, res) => {
       if (lk.error) return json(res, lk.error.status, lk.error.body);
       let saved = false;
       try {
+      const curTask = (await getRows('tasks', `id=eq.${id}&select=id,status,completed_at`))[0] || {};
       const upd = {};
       if (typeof b.title === 'string' && b.title.trim()) upd.title = b.title.trim();
       if (b.category != null) upd.category = b.category;
       if (b.priority) upd.priority = b.priority;
       if ('due_date' in b) upd.due_date = b.due_date || null;
       if (b.status) upd.status = b.status;
+      if (upd.status === 'done' && curTask.status !== 'done') upd.completed_at = new Date().toISOString();
+      if (upd.status && upd.status !== 'done' && curTask.status === 'done') upd.completed_at = null;
       if (typeof b.description === 'string') upd.description = b.description.trim() || null;
       if (Array.isArray(b.links)) upd.links = b.links.map(x => ({ name: String((x && x.name) || '').slice(0, 80), url: String((x && x.url) || '').trim().slice(0, 500) })).filter(x => x.url && /^https?:\/\//i.test(x.url));
       if (Object.keys(upd).length) await patch('tasks', `id=eq.${id}`, upd);
+      if (upd.status === 'done') await closePendingComplete(id, 'approved', '负责人直接编辑完结', v.n || '');
       if (Array.isArray(b.owners) || Array.isArray(b.collaborators)) {
         const owners = (b.owners || []).map(Number).filter(Boolean);
         const collab = (b.collaborators || []).map(Number).filter(x => !owners.includes(x));
@@ -848,6 +916,17 @@ const server = http.createServer(async (req, res) => {
       if (!id || !['todo', 'doing', 'review', 'done'].includes(st)) return json(res, 400, { error: '参数不正确' });
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      const cur = (await getRows('tasks', `id=eq.${id}&select=id,title,status,completed_at`))[0];
+      if (!cur) return json(res, 404, { error: '任务不存在' });
+      if (cur.status === 'done' && st === 'done') return json(res, 200, { ok: true, status: 'done' });
+      // P1-1：已完结任务退回（重开），非负责人须负责人审批。
+      if (cur.status === 'done' && st !== 'done' && !isBoss && !(await isTaskOwner(v, id))) {
+        const dup = (await getApprovals()).find(a => a.kind === 'reopen' && a.status === 'pending' && +a.task_id === id && +a.requester_id === +v.m);
+        if (dup) return json(res, 200, { ok: true, pending: true, kind: 'reopen', approval_id: dup.id, dup: true });
+        const a = await createTaskApproval(v, 'reopen', cur, null, { status: st });
+        await logActivity(id, +v.m, v.n, '申请重开已完结任务（目标状态：' + st + '），待负责人审批');
+        return json(res, 200, { ok: true, pending: true, kind: 'reopen', approval_id: a.id });
+      }
       // 完结他人协作中的任务须负责人审批；本人 solo 或负责人可直接完结。推进中状态(待开始/进行中/待验收)不受限。
       if (st === 'done' && !isBoss) {
         const mine = await assemble();
@@ -864,8 +943,13 @@ const server = http.createServer(async (req, res) => {
       const lk = await beginTaskWrite(v, id, b.lock_token);
       if (lk.error) return json(res, lk.error.status, lk.error.body);
       try {
-        await patch('tasks', `id=eq.${id}`, { status: st });
+        const fresh = (await getRows('tasks', `id=eq.${id}&select=id,status,completed_at`))[0] || cur;
+        const upd = { status: st };
+        if (st === 'done' && fresh.status !== 'done') upd.completed_at = new Date().toISOString();
+        if (st !== 'done' && fresh.status === 'done') upd.completed_at = null;
+        await patch('tasks', `id=eq.${id}`, upd);
         logActivity(id, +v.m, v.n, '状态改为「' + st + '」');
+        if (st === 'done') await closePendingComplete(id, 'approved', '任务已直接完结', v.n || '');
         return json(res, 200, { ok: true, status: st });
       } finally {
         if (!lk.external) await lk.release();
@@ -919,15 +1003,67 @@ const server = http.createServer(async (req, res) => {
         const lk = await beginTaskWrite(v, tid, b.lock_token);
         if (lk.error) return json(res, lk.error.status, lk.error.body);
         try {
-          await patch('tasks', `id=eq.${tid}`, { status: 'done' });
+          const freshRec = await findAppr(a.id);
+          if (!freshRec || !freshRec.data || freshRec.data.status !== 'pending') return json(res, 409, { error: '该申请已处理，请刷新' });
+          const freshTask = (await getRows('tasks', `id=eq.${tid}&select=id,status,completed_at`))[0];
+          if (!freshTask) { stamp.status = 'rejected'; stamp.note = '关联任务已不存在'; await casAppr(rec, { ...a, ...stamp }); return json(res, 409, { error: '关联任务已不存在，申请已关闭' }); }
+          if (freshTask.status === 'done') {
+            stamp.status = 'approved'; stamp.note = stamp.note || '任务已完成';
+            const done = await casAppr(rec, { ...a, ...stamp });
+            if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
+            return json(res, 200, { ok: true, status: 'approved', task_status: 'done' });
+          }
+          // P1-2：写锁内复核全部节点是否仍为已完成，防止审批期间节点被重开导致误归档。
+          const nds = await getRows('nodes', `task_id=eq.${tid}&order=id.asc`);
+          if (!nds.every(n => !!n.done)) {
+            stamp.status = 'invalid'; stamp.note = '节点未全部完成，申请失效';
+            await casAppr(rec, { ...a, ...stamp });
+            return json(res, 409, { error: '节点尚未全部完成，完结申请已失效，请刷新后重试', code: 'NODES_NOT_DONE' });
+          }
+          await patch('tasks', `id=eq.${tid}`, { status: 'done', completed_at: freshTask.completed_at || new Date().toISOString() });
           await logActivity(tid, +v.m, v.n, '完结申请获批，任务完结（申请人：' + (a.requester_name || '') + '）');
+          stamp.status = 'approved';
+          const done = await casAppr(rec, { ...a, ...stamp });
+          if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
+          return json(res, 200, { ok: true, status: 'approved', task_status: 'done' });
         } finally {
           if (!lk.external) await lk.release();
         }
-        stamp.status = 'approved';
-        const done = await casAppr(rec, { ...a, ...stamp });
-        if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
-        return json(res, 200, { ok: true, status: 'approved' });
+      }
+      if (a.kind === 'reopen') {
+        const lk = await beginTaskWrite(v, tid, b.lock_token);
+        if (lk.error) return json(res, lk.error.status, lk.error.body);
+        try {
+          const freshRec = await findAppr(a.id);
+          if (!freshRec || !freshRec.data || freshRec.data.status !== 'pending') return json(res, 409, { error: '该申请已处理，请刷新' });
+          const freshTask = (await getRows('tasks', `id=eq.${tid}&select=id,status,completed_at`))[0];
+          if (!freshTask) { stamp.status = 'rejected'; stamp.note = '关联任务已不存在'; await casAppr(rec, { ...a, ...stamp }); return json(res, 409, { error: '关联任务已不存在，申请已关闭' }); }
+          const pl = a.payload || {};
+          if (freshTask.status !== 'done') {
+            stamp.status = 'approved'; stamp.note = stamp.note || '任务当前无需重开';
+            const done = await casAppr(rec, { ...a, ...stamp });
+            if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
+            return json(res, 200, { ok: true, status: 'approved', task_status: freshTask.status });
+          }
+          let target = 'doing';
+          if (pl.node_id) {
+            const nd = (await getRows('nodes', `id=eq.${+pl.node_id}&task_id=eq.${tid}`))[0];
+            if (!nd) { stamp.status = 'rejected'; stamp.note = '关联节点已不存在'; await casAppr(rec, { ...a, ...stamp }); return json(res, 409, { error: '关联节点已不存在，重开申请已关闭' }); }
+            await patch('nodes', `id=eq.${+pl.node_id}`, { done: false, done_at: null });
+            target = 'doing';
+            await logActivity(tid, +v.m, v.n, '重开申请获批：节点「' + (nd.name || '') + '」已重开，任务退回进行中（申请人：' + (a.requester_name || '') + '）');
+          } else {
+            target = ['todo', 'doing', 'review'].includes(pl.status) ? pl.status : 'doing';
+            await logActivity(tid, +v.m, v.n, '重开申请获批：任务退回「' + target + '」（申请人：' + (a.requester_name || '') + '）');
+          }
+          await patch('tasks', `id=eq.${tid}`, { status: target, completed_at: null });
+          stamp.status = 'approved';
+          const done = await casAppr(rec, { ...a, ...stamp });
+          if (!done) return json(res, 409, { error: '该申请已被处理，请刷新' });
+          return json(res, 200, { ok: true, status: 'approved', task_status: target });
+        } finally {
+          if (!lk.external) await lk.release();
+        }
       }
       return json(res, 400, { error: '未知申请类型' });
     }
@@ -972,4 +1108,6 @@ const server = http.createServer(async (req, res) => {
     return json(res, 404, { error: 'no route' });
   } catch (e) { return json(res, 500, { error: String(e && e.message || e) }); }
 });
-server.listen(PORT, HOST, () => console.log(`workbench on ${HOST}:${PORT}`));
+hydrateRevocations().catch(() => {}).finally(() => {
+  server.listen(PORT, HOST, () => console.log(`workbench on ${HOST}:${PORT}`));
+});
