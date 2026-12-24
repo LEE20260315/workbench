@@ -18,7 +18,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -254,7 +254,7 @@ def main():
                     # 新功能：优先级文字徽标、默认优先级排序、节点/看板折叠、详情内调优先级
                     pri_texts = page.locator("#app .pridot").all_inner_texts()
                     pri_order = page.evaluate("() => sortTasks(DATA.tasks).map(t => t.id)")
-                    record("UI-24", "优先级以文字徽标显示，默认按优先级排序", set(["高", "中", "低"]).issubset(set(pri_texts)) and pri_order[:4] == [1, 3, 2, 4], f"labels={pri_texts} order={pri_order}", "high")
+                    record("UI-24", "优先级以文字徽标显示，默认按优先级排序", set(["高优先级", "中优先级", "低优先级"]).issubset(set(pri_texts)) and pri_order[:4] == [1, 3, 2, 4], f"labels={pri_texts} order={pri_order}", "high")
 
                     t1 = page.locator("#app .task", has_text="任务一").first
                     people_open = "collapsed" not in (t1.locator(".nodes-wrap").get_attribute("class") or "") and t1.locator(".node", has_text="节点一").is_visible()
@@ -515,10 +515,9 @@ def main():
 
                         adv_m = page.locator("#mDetail .dfoot button.pri", has_text="推进到")
                         member_adv = adv_m.count() > 0
-                        if member_adv:
-                            adv_m.first.click()
-                            page.wait_for_function("(id) => { const t=DATA.tasks.find(x=>x.id===id); return t && t.status==='review'; }", arg=CREATED_ID, timeout=15000)
-                        record("UI-20", "协作成员推进进行中 → 待验收", member_adv and page.evaluate("(id) => DATA.tasks.find(x=>x.id===id).status", CREATED_ID) == "review", f"button={member_adv} status={page.evaluate('(id) => DATA.tasks.find(x=>x.id===id).status', CREATED_ID)}", "medium")
+                        closing_state = page.evaluate("(id) => { const t=DATA.tasks.find(x=>x.id===id); return {closing:!!(t&&t.closing), status:t&&t.status, pending:((DATA.approvals||[]).some(a=>a.kind==='complete'&&a.status==='pending'&&+a.task_id===+id))}; }", CREATED_ID)
+                        closing_badge = page.locator("#mDetail .dmeta .pill", has_text="完结审核中").count() > 0
+                        record("UI-20", "协作成员勾完最后一个节点后自动提交完结申请（待负责人审批，不再手动推进）", (not member_adv) and closing_state.get("closing") and closing_state.get("pending") and closing_state.get("status") == "doing" and closing_badge, f"button={member_adv} closing={closing_state} badge={closing_badge}", "medium")
                         page.locator("#mDetail .close").click()
                         page.wait_for_timeout(200)
 
@@ -619,6 +618,54 @@ def main():
                 cctx.close()
             except Exception as e:  # noqa: BLE001
                 record("UI-29", "协作人可见任务但优先级调整按钮禁用并有权限提示", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
+
+            # 已完成归档 / 逾期显示 / 划线范围：负责人经 API 建一个仅涉张三的逾期 solo 任务，勾完节点自动完结
+            try:
+                past = (datetime.now(timezone(timedelta(hours=8))).date() - timedelta(days=3)).isoformat()
+                bt = api_login(BASE, "董理", "boss-code")
+                st_a, add_a = api(BASE, "/api/task/add", {"title": TAG + "_归档验证", "owners": [2], "due_date": past, "nodes": [{"name": "归档节点", "member_id": 2, "due_date": past}]}, token=bt)
+                arch_id = add_a.get("task_id") if isinstance(add_a, dict) else None
+                st_bt, boot_t = api(BASE, "/api/bootstrap", token=bt)
+                node_a = next((n for t in boot_t.get("tasks", []) if t.get("id") == arch_id for n in t.get("nodes", [])), None)
+                st_tg, _tg = api(BASE, "/api/node/toggle", {"id": node_a["id"], "done": True}, token=bt) if node_a else (-1, {})
+                st_bs, boot_s = api(BASE, "/api/bootstrap", token=bt)
+                arch_done = any(t.get("id") == arch_id and t.get("status") == "done" for t in boot_s.get("tasks", []))
+                dctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                dp = dctx.new_page()
+                attach(dp, "archive")
+                dp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                dp.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(dp, "张三", "zhangsan-code")
+                wait_app(dp, "个人视图")
+                close_setup_if_open(dp, "张三-archive")
+                dp.wait_for_timeout(300)
+                hd = dp.locator("#app .archhd").first
+                hd_text = hd.inner_text()
+                body = dp.locator("#app .arch-body").first
+                init_collapsed = "collapsed" in (body.get_attribute("class") or "")
+                init_box = body.bounding_box()
+                init_hidden = bool(init_box) and init_box["height"] <= 1 and body.get_attribute("aria-hidden") == "true"
+                hd.click()
+                dp.wait_for_timeout(350)
+                expanded = "collapsed" not in (dp.locator("#app .arch-body").first.get_attribute("class") or "")
+                exp_box = dp.locator("#app .arch-body").first.bounding_box()
+                exp_height = bool(exp_box) and exp_box["height"] > 10
+                arch_task = dp.locator("#app .arch-body .task", has_text=TAG + "_归档验证").first
+                shown = arch_task.is_visible()
+                node = arch_task.locator(".node.done", has_text="归档节点").first
+                styles = node.evaluate("el => { const s=[...el.querySelectorAll(':scope > span')]; return { n: s.length, deco: s.map(x=>getComputedStyle(x).textDecorationLine), texts: s.map(x=>x.textContent.trim()) }; }")
+                name_not_struck = len(styles["deco"]) >= 2 and "line-through" in styles["deco"][0] and "line-through" not in styles["deco"][1]
+                overdue_pills = [x for x in arch_task.locator(".pill").all_inner_texts() if "逾期" in x]
+                no_overdue = len(overdue_pills) == 0
+                hd.click()
+                dp.wait_for_timeout(350)
+                recollapsed = "collapsed" in (dp.locator("#app .arch-body").first.get_attribute("class") or "")
+                record("UI-35", "已完成任务默认归档折叠、可展开；完成后不再显示逾期且划线不划到人名", arch_done and init_collapsed and init_hidden and expanded and exp_height and shown and name_not_struck and no_overdue and recollapsed, f"done={arch_done} init_collapsed={init_collapsed} hidden={init_hidden} box={init_box} expanded={expanded} exp_height={exp_box and exp_box['height']} shown={shown} styles={styles} overdue={overdue_pills} recollapsed={recollapsed} hd={hd_text!r}", "medium")
+                dctx.close()
+                if arch_id:
+                    api(BASE, "/api/task/delete", {"id": arch_id}, token=bt)
+            except Exception as e:  # noqa: BLE001
+                record("UI-35", "已完成任务默认归档折叠、可展开；完成后不再显示逾期且划线不划到人名", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
 
             # 审批闭环：成员发起(涉他人→待审批 / solo→直接发布) → 负责人 UI 批准
             a_submit = a_draft = a_direct = a_badge = a_approved = False

@@ -6,6 +6,8 @@
 - 形态：QW Pages 动态应用（Node 服务端 + 页面绑定的 Supabase 数据库）
 - 账号模型：负责人「董理」看全员/可分派；普通成员只看自己 + 被拉入的协作任务
 - 流程模型（V1.1 起）：人人可发起/删除/完结；只涉本人直接生效，涉及他人须负责人审批（申请记录存 `settings`，key=`approval:<id>`，无新表/列）
+- 节点驱动状态（V1.2 起）：任务节点的勾选/取消自动驱动任务状态——节点全勾完，仅涉本人直接完结，涉他人自动提交完结申请（审批通过才 `done`）；重开已完成任务的任一节点，任务自动退回 `doing` 并撤回其待审完结申请；完结审核中的任务不再进入逾期提醒
+- 展示（V1.2 起）：已完成任务在人员视图默认归档折叠到「已完成」分组（可展开），看板已完成列默认收起；完成后不再显示逾期；划线只划节点名，不划人名；优先级改为文字徽标（高/中/低优先级）
 
 ## 目录结构
 ```
@@ -46,9 +48,9 @@ tests/      回归 / 端到端 / 并发 / 角色 测试脚本
 
 ## 测试
 ```
-node tests/prelaunch/server_check.js       # 本地服务端回归 20 项（mock DB，不碰线上）
+node tests/prelaunch/server_check.js       # 本地服务端回归 22 项（mock DB，不碰线上）
 $env:PYTHONIOENCODING='utf-8'
-python tests/prelaunch/ui_regression.py    # 本地 Chromium E2E 35 项
+python tests/prelaunch/ui_regression.py    # 本地 Chromium E2E 39 项
 python tests/prelaunch/mail_check.py       # 本地发信器 12 项（假 SMTP，不真实发信）
 python tests/prelaunch/a11y_local.py       # axe 可访问性扫描（需联网取 axe-core）
 ```
@@ -61,4 +63,4 @@ python tests/prelaunch/a11y_local.py       # axe 可访问性扫描（需联网�
 - 附件为“链接式”（http/https 白名单），非真实文件上传。
 
 ## 版本
-页面左上角标题旁有版本角标（当前 v26），用于确认是否加载到最新（配合 Ctrl+F5）。
+页面左上角标题旁有版本角标（当前 V1.2 (2026-12-24)），用于确认是否加载到最新（配合 Ctrl+F5）。

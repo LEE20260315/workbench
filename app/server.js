@@ -301,6 +301,56 @@ function taskSolo(t, me) {
     && !(t.collaborators || []).length
     && (t.nodes || []).every(n => !n.member_id || +n.member_id === +me);
 }
+// 节点勾选/重开后同步任务状态（方案 A）：
+// - 勾选：全部节点完成 → 负责人或仅涉本人则直接完结；涉他人则自动替勾选人提交完结申请（已有待审申请则不重复）。
+//         未全部完成且任务仍是待开始 → 自动转进行中。
+// - 取消勾选：任务若已完成/待验收 → 自动退回进行中；并撤回该任务待审的完结申请。
+async function syncTaskAfterNodeToggle(v, taskId, checked) {
+  const tid = +taskId;
+  const rows = await getRows('tasks', `id=eq.${tid}`);
+  const t = rows[0];
+  if (!t) return { status: null, pending: false };
+  const nodes = await getRows('nodes', `task_id=eq.${tid}&order=id.asc`);
+  let status = t.status;
+  if (checked) {
+    const allDone = nodes.length > 0 && nodes.every(n => !!n.done);
+    if (!allDone) {
+      if (t.status === 'todo') {
+        await patch('tasks', `id=eq.${tid}`, { status: 'doing' });
+        await logActivity(tid, +v.m, v.n, '开始执行：首个节点已完成，任务自动转为进行中');
+        return { status: 'doing', pending: false };
+      }
+      return { status: t.status, pending: false };
+    }
+    if (t.status === 'done') return { status: 'done', pending: false };
+    const tm = await getRows('task_members', `task_id=eq.${tid}`);
+    const owners = tm.filter(x => x.is_owner === true).map(x => +x.member_id);
+    const collaborators = tm.filter(x => x.is_owner !== true).map(x => +x.member_id);
+    if (v.role === 'boss' || taskSolo({ ...t, owners, collaborators, nodes }, +v.m)) {
+      await patch('tasks', `id=eq.${tid}`, { status: 'done' });
+      await logActivity(tid, +v.m, v.n, '节点全部完成，任务自动完结');
+      return { status: 'done', pending: false };
+    }
+    const pendingComplete = (await getApprovals()).find(a => a.status === 'pending' && a.kind === 'complete' && +a.task_id === tid);
+    if (pendingComplete) return { status: t.status, pending: true, approval_id: pendingComplete.id };
+    const a = await createTaskApproval(v, 'complete', t);
+    await logActivity(tid, +v.m, v.n, '节点全部完成，自动提交完结申请（待负责人审批）');
+    return { status: t.status, pending: true, approval_id: a.id };
+  }
+  if (t.status === 'done' || t.status === 'review') {
+    await patch('tasks', `id=eq.${tid}`, { status: 'doing' });
+    await logActivity(tid, +v.m, v.n, '重开节点，任务自动退回进行中');
+    status = 'doing';
+  }
+  for (const a of (await getApprovals())) {
+    if (a.status !== 'pending' || a.kind !== 'complete' || +a.task_id !== tid) continue;
+    try {
+      const rec = await findAppr(a.id);
+      if (rec) await casAppr(rec, { ...a, status: 'withdrawn', resolved_at: new Date().toISOString(), resolved_by: v.n || '' });
+    } catch (e) {}
+  }
+  return { status, pending: false };
+}
 // 从请求体构造规范化任务草稿；节点未指派时默认归主办人
 function buildDraft(b, v) {
   const owners = (Array.isArray(b.owners) ? b.owners : []).map(Number).filter(Boolean);
@@ -412,14 +462,16 @@ function brief(m) { return { id: m.id, name: m.name, color: m.color, role: m.rol
 async function bootstrapFor(v) {
   const mine = await assemble();
   const today = bjDate();
-  const tasks = filterFor(mine, v);
   const isBoss = v.role === 'boss';
+  const allAppr = await getApprovals();
+  const closingIds = new Set(allAppr.filter(a => a.status === 'pending' && a.kind === 'complete' && a.task_id).map(a => +a.task_id));
+  const tasks = filterFor(mine, v).map(t => ({ ...t, closing: closingIds.has(+t.id) }));
   // 负责人/自己看得到自己的邮箱，普通成员看不到别人的邮箱
   // 负责人管理页需要看到停用成员才能恢复，因此负责人的成员列表包含全部；任务指派仍只使用启用成员。
   const allMembers = isBoss ? await getRows('members', 'order=id.asc') : mine.members;
   const members = allMembers.map(m => (isBoss || m.id === +v.m) ? full(m) : brief(m));
   const meRow = mine.members.find(m => m.id === +v.m) || {};
-  const pendings = (await getApprovals()).filter(a => a.status === 'pending' && (isBoss || +a.requester_id === +v.m));
+  const pendings = allAppr.filter(a => a.status === 'pending' && (isBoss || +a.requester_id === +v.m));
   pendings.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
   const approvals = pendings.slice(0, 50).map(a => apprPublic(a, isBoss));
   return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals };
@@ -428,11 +480,12 @@ async function computeReminders(v) {
   const mine = await assemble();
   const today = bjDate(); const warn = addDays(today, 1);
   const pool = v && v.role !== 'boss' ? mine.members.filter(m => m.id === +v.m) : mine.members;
+  const closingIds = new Set((await getApprovals()).filter(a => a.status === 'pending' && a.kind === 'complete' && a.task_id).map(a => +a.task_id));
   const items = [];
   for (const m of pool) {
     const entries = [];
     for (const t of mine.tasks) {
-      if (t.status === 'done') continue;
+      if (t.status === 'done' || closingIds.has(+t.id)) continue;
       const involved = t.owners.includes(m.id) || t.nodes.some(n => n.member_id === m.id);
       if (!involved) continue;
       for (const n of t.nodes) {
@@ -620,7 +673,8 @@ const server = http.createServer(async (req, res) => {
       try {
         const upd = (await patch('nodes', `id=eq.${b.id}`, { done: !!b.done, done_at: b.done ? new Date().toISOString() : null }))[0];
         logActivity(nds[0].task_id, +v.m, v.n, (b.done ? '完成节点：' : '重开节点：') + nds[0].name);
-        return json(res, 200, upd);
+        const sync = await syncTaskAfterNodeToggle(v, nds[0].task_id, !!b.done);
+        return json(res, 200, { ...upd, task_status: sync.status, pending: !!sync.pending, approval_id: sync.approval_id || null });
       } finally {
         if (!lk.external) await lk.release();
       }
@@ -801,7 +855,7 @@ const server = http.createServer(async (req, res) => {
         if (!t) return json(res, 404, { error: '任务不存在' });
         if (!taskSolo(t, +v.m)) {
           if (!(t.owners || []).includes(+v.m)) return json(res, 403, { error: '只有主办人或负责人可完结任务' });
-          const dup = (await getApprovals()).find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === id && +a.requester_id === +v.m);
+          const dup = (await getApprovals()).find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === id);
           if (dup) return json(res, 200, { ok: true, pending: true, approval_id: dup.id, dup: true });
           const a = await createTaskApproval(v, 'complete', t);
           return json(res, 200, { ok: true, pending: true, approval_id: a.id });

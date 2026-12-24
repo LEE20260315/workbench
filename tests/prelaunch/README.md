@@ -5,10 +5,10 @@
 ## 本地回归（推荐，可重复）
 
 ```powershell
-# 服务端：mock 数据库 + 真实 server.js，20 项权限/校验/会话测试
+# 服务端：mock 数据库 + 真实 server.js，22 项权限/校验/会话/节点联动测试
 node tests/prelaunch/server_check.js
 
-# 浏览器 E2E：Playwright Chromium，35 项（含多用户、优先级/协作/软锁、节点进度与折叠、冲突草稿、CSV/XSS、键盘弹层、390px 手机）
+# 浏览器 E2E：Playwright Chromium，39 项（含多用户、优先级/协作/软锁、节点进度与折叠、节点联动完结/重开、已完成归档折叠与划线范围、冲突草稿、CSV/XSS、键盘弹层、390px 手机）
 $env:PYTHONIOENCODING='utf-8'
 python tests/prelaunch/ui_regression.py
 
@@ -21,9 +21,9 @@ python tests/prelaunch/mail_check.py
 
 | 脚本 | 用途 | 写入范围 |
 | --- | --- | --- |
-| `server_check.js` | 服务端 API 冒烟、认证/会话撤销、多用户越权矩阵、任务存在性、并发幂等、主办/协作拆分、优先级权限、编辑软锁与令牌 fencing | 仅内存 mock |
+| `server_check.js` | 服务端 API 冒烟、认证/会话撤销、多用户越权矩阵、任务存在性、并发幂等、主办/协作拆分、优先级权限、编辑软锁与令牌 fencing、节点勾选驱动状态（自动完结/转完结审批/撤回/退回） | 仅内存 mock |
 | `mock_stack.js` | 给浏览器测试起本地栈：随机端口 mock PostgREST + 真实 `app/server.js` | 仅内存 mock；不读生产配置 |
-| `ui_regression.py` | 负责人→成员→负责人的 Chromium E2E、共享浏览器交接、XSS/CSV、弹层键盘/焦点、移动端、优先级文字徽标/调整、节点进度与折叠（人员视图默认展开、看板默认收起）、编辑软锁冲突后的草稿复制与最新内容查看 | 仅内存 mock；结束后停栈 |
+| `ui_regression.py` | 负责人→成员→负责人的 Chromium E2E、共享浏览器交接、XSS/CSV、弹层键盘/焦点、移动端、优先级文字徽标/调整、节点进度与折叠（人员视图默认展开、看板默认收起）、节点勾完自动提交完结、已完成归档默认折叠/展开、完成后不显示逾期且划线不划人名、编辑软锁冲突后的草稿复制与最新内容查看 | 仅内存 mock；结束后停栈 |
 | `a11y_local.py` | axe-core WCAG 2.0/2.1 A/AA 扫描（登录、人员、详情弹层、管理视图） | 只读；本地栈 |
 | `mail_check.py` | 发信器显式模式、dry-run、假 SMTP 发送/确认失败不重复发、HTML 转义 | 临时目录；不连接真实服务 |
 

@@ -794,6 +794,59 @@ async function main() {
       ok(wf.length === 1 && wf[0].actor === '张三' && String(wf[0].action).includes('审核人'), '动态归属申请人并注明审核人');
       return '驳回不落库；批准完结/删除/发布生效；撤回防重；级联清理完整';
     });
+
+    await test('SRV-22', '节点驱动状态：勾完自动完结/转审批，重开自动退回，完结审核中不再算逾期提醒', async () => {
+      // 1) 单人任务4（todo，主办张三，节点张三）勾完 → 自动 done；重开 → 退回 doing
+      const t4n = db.nodes.find(n => n.task_id === 4);
+      let r = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: t4n.id, done: true } });
+      eq(r.status, 200, '张三勾任务4节点');
+      eq(r.data.task_status, 'done', '接口返回任务自动完结');
+      eq(db.tasks.find(t => t.id === 4).status, 'done', '任务4自动 done');
+      r = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: t4n.id, done: false } });
+      eq(r.data.task_status, 'doing', '重开节点任务退回进行中');
+      eq(db.tasks.find(t => t.id === 4).status, 'doing', '任务4 doing');
+      // 2) 协作任务：主办张三 + 协作李四，两节点均逾期
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '节点联动测试', owners: [2], collaborators: [3], due_date: addDays(TODAY, -3), nodes: [{ name: '联动节点甲', member_id: 2, due_date: addDays(TODAY, -3) }, { name: '联动节点乙', member_id: 3, due_date: addDays(TODAY, -3) }] } });
+      eq(add.status, 200, '负责人建协作任务');
+      const nid = add.data.task_id; ok(nid > 0, '返回任务 id');
+      const nds = db.nodes.filter(n => n.task_id === nid);
+      eq(nds.length, 2, '两节点已建');
+      let g = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: nds.find(n => n.member_id === 2).id, done: true } });
+      eq(g.data.task_status, 'doing', '部分完成自动转进行中');
+      // 李四勾最后一个节点 → 涉他人，自动提交完结审批（申请人是勾选人李四），任务保持 doing，bootstrap 带 closing
+      g = await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nds.find(n => n.member_id === 3).id, done: true } });
+      eq(g.status, 200, '李四勾自己节点');
+      eq(g.data.pending, true, '自动提交完结申请');
+      eq(db.tasks.find(t => t.id === nid).status, 'doing', '审批前任务仍 doing');
+      const b1 = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(b1.data.tasks.find(t => t.id === nid).closing, true, '任务标记 closing');
+      const appr = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === nid);
+      ok(appr && +appr.requester_id === 3, '待审完结申请归属勾选人李四');
+      const rem = await api('GET', '/api/reminders/preview', { token: ctx.boss });
+      const hasEntry = rem.data.items.some(i => (i.entries || []).some(e => String(e.node || '').includes('联动节点') || String(e.title || '').includes('节点联动测试')));
+      eq(hasEntry, false, '完结审核中的任务不再进入逾期提醒');
+      // 李四取消勾选 → 自动撤回 pending 完结申请
+      g = await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nds.find(n => n.member_id === 3).id, done: false } });
+      eq(g.status, 200, '李四取消勾选');
+      const appr2 = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.id === appr.id);
+      ok(!appr2 || appr2.status === 'withdrawn', '取消勾选撤回待审完结申请');
+      // 李四再勾上 → 重新生成 pending（旧申请已撤回，不复用）
+      g = await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nds.find(n => n.member_id === 3).id, done: true } });
+      eq(g.data.pending, true, '再次勾选重新提交完结申请');
+      const appr3 = (await api('GET', '/api/approvals', { token: ctx.boss })).data.find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === nid);
+      ok(appr3 && appr3.id !== appr.id, '新申请生效');
+      const res = await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: appr3.id, action: 'approve' } });
+      eq(res.status, 200, '负责人批准完结');
+      eq(db.tasks.find(t => t.id === nid).status, 'done', '批准后任务 done');
+      const b2 = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(b2.data.tasks.find(t => t.id === nid).closing, false, '批准后 closing 清除');
+      // 重开节点 → 自动退回 doing
+      g = await api('POST', '/api/node/toggle', { token: ctx.li, body: { id: nds.find(n => n.member_id === 3).id, done: false } });
+      eq(db.tasks.find(t => t.id === nid).status, 'doing', '重开节点已完成任务自动退回 doing');
+      const dl = await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: nid } });
+      eq(dl.status, 200, '清理测试任务');
+      return '单人自动完结/退回；协作自动转完结审批并撤回/重提；closing 标记与提醒排除正确';
+    });
   } finally {
     child.kill();
     await new Promise(resolve => mock.close(() => resolve()));
