@@ -446,7 +446,7 @@ async function assemble() {
     getRows('tasks', 'order=due_date.asc.nullslast'),
     getRows('nodes', 'order=due_date.asc'),
     getRows('task_members', 'select=*'),
-    getRows('comments', 'select=task_id').catch(() => []),
+    getRows('comments', 'select=task_id,member_id,author,created_at').catch(() => []),
     getRows('settings', 'select=key,value').catch(() => []),
   ]);
   const byTask = {}; nodes.forEach(n => (byTask[n.task_id] = byTask[n.task_id] || []).push(n));
@@ -473,7 +473,15 @@ async function assemble() {
     progress: progressOf(byTask[t.id] || []),
     comment_count: cc[t.id] || 0,
   }));
-  return { members, tasks: full };
+  const cmtCursors = {};
+  for (const r of lockRows) {
+    const k = String(r.key || '');
+    if (k.startsWith(CMT_READ_PREFIX)) {
+      const mid = +k.slice(CMT_READ_PREFIX.length);
+      if (mid > 0) cmtCursors[mid] = parseCmtCursorMap(r.value);
+    }
+  }
+  return { members, tasks: full, cmtMeta: cmts, cmtCursors };
 }
 function filterFor(mine, v) {
   // 负责人看全部; 成员只看自己参与的(负责 或 有我的节点 或 我是协作人)
@@ -530,16 +538,22 @@ async function getUnreadCommentsFor(v, tasks) {
 
 // 已读游标只能向前推进且封顶于 min(seen_at, 服务器当前时间)：
 // 1) seen_at 由客户端传“界面实际渲染出的最新一条评论时间”，避免拉取列表后才到达的新评论被误标已读；
-// 2) 单调递增 + CAS（value 原文比对）避免多端同时阅读互相回退或覆盖丢更新。
-async function advanceCmtCursor(memberId, taskId, seenAtMs) {
-  const tid = +taskId;
-  const cand = Math.min(Math.max(1, Math.floor(Number(seenAtMs) || 0)), Date.now());
+// 2) 单调递增 + CAS（value 原文比对）避免多端同时阅读互相回退或覆盖丢更新；支持批量单次原子合并。
+async function advanceCmtCursors(memberId, updates) {
+  const clean = {};
+  for (const [k, val] of Object.entries(updates || {})) {
+    const tid = +k, ts = Number(val);
+    if (Number.isInteger(tid) && tid > 0 && Number.isFinite(ts) && ts > 0) clean[String(tid)] = Math.min(Math.max(1, Math.floor(ts)), Date.now());
+  }
+  const keysIn = Object.keys(clean);
+  if (!keysIn.length) return { ok: true, applied: 0 };
   const key = cmtReadKey(memberId);
   for (let i = 0; i < 5; i++) {
     const rows = await getRows('settings', `key=eq.${encodeURIComponent(key)}&select=value`);
     const cur = rows[0];
     const map = cur ? parseCmtCursorMap(cur.value) : {};
-    const nextMap = Object.assign({}, map, { [String(tid)]: Math.max(map[String(tid)] || 0, cand) });
+    const nextMap = Object.assign({}, map);
+    for (const k of keysIn) nextMap[k] = Math.max(map[k] || 0, clean[k]);
     // 裁剪最久未读的条目（按游标时间排序保留最新 N 个）
     const keys = Object.keys(nextMap);
     let trimmed = nextMap;
@@ -549,15 +563,55 @@ async function advanceCmtCursor(memberId, taskId, seenAtMs) {
       for (const k of keys) if (keep.has(k)) trimmed[k] = nextMap[k];
     }
     const value = JSON.stringify(trimmed);
-    if (cur && cur.value === value) return { ok: true, cursor: trimmed[String(tid)] };
+    if (cur && cur.value === value) return { ok: true, applied: keysIn.length };
     if (cur) {
       const out = await patch('settings', `key=eq.${encodeURIComponent(key)}&value=eq.${encodeURIComponent(cur.value)}`, { value });
-      if (out && out.length) return { ok: true, cursor: trimmed[String(tid)] };
+      if (out && out.length) return { ok: true, applied: keysIn.length };
     } else {
       try {
         await post('settings', [{ key, value }]);
-        return { ok: true, cursor: trimmed[String(tid)] };
+        return { ok: true, applied: keysIn.length };
       } catch (e) { /* 并发插入撞主键：重试走 CAS 分支 */ }
+    }
+  }
+  return { ok: false };
+}
+async function advanceCmtCursor(memberId, taskId, seenAtMs) {
+  const r = await advanceCmtCursors(memberId, { [+taskId]: seenAtMs });
+  return { ok: r.ok };
+}
+
+// ---- 审批结果未读红点：每个成员一条 settings KV（appr_seen:<memberId>，value 为时间戳 ms 字符串）----
+// 首次使用先落一条“当前时间”基线（ensureApprSeenBaseline），历史已处理审批不轰炸；之后新处理结果才亮红点。
+const APPR_SEEN_PREFIX = 'appr_seen:';
+const apprSeenKey = (mid) => APPR_SEEN_PREFIX + (+mid);
+async function readApprSeenState(memberId) {
+  const rows = await getRows('settings', `key=eq.${encodeURIComponent(apprSeenKey(memberId))}&select=value`);
+  return { exists: !!rows[0], ts: rows[0] ? (Number(rows[0].value) || 0) : 0 };
+}
+async function ensureApprSeenBaseline(memberId) {
+  const st = await readApprSeenState(memberId);
+  if (st.exists) return st.ts;
+  const ts = Date.now();
+  try { await post('settings', [{ key: apprSeenKey(memberId), value: String(ts) }]); } catch (e) { /* 并发已建 */ }
+  return ts;
+}
+async function advanceApprSeenCursor(memberId, seenAtMs) {
+  const key = apprSeenKey(memberId);
+  const cand = Math.min(Math.max(1, Math.floor(Number(seenAtMs) || 0)), Date.now());
+  for (let i = 0; i < 5; i++) {
+    const rows = await getRows('settings', `key=eq.${encodeURIComponent(key)}&select=value`);
+    const cur = rows[0];
+    if (cur) {
+      const next = Math.max(Number(cur.value) || 0, cand);
+      if (String(next) === String(cur.value)) return { ok: true };
+      const out = await patch('settings', `key=eq.${encodeURIComponent(key)}&value=eq.${encodeURIComponent(cur.value)}`, { value: String(next) });
+      if (out && out.length) return { ok: true };
+    } else {
+      try {
+        await post('settings', [{ key, value: String(cand) }]);
+        return { ok: true };
+      } catch (e) { /* 并发插入：重试 */ }
     }
   }
   return { ok: false };
@@ -595,8 +649,14 @@ async function bootstrapFor(v) {
   const pendings = allAppr.filter(a => a.status === 'pending' && (isBoss || +a.requester_id === +v.m));
   pendings.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
   const approvals = pendings.slice(0, 50).map(a => apprPublic(a, isBoss));
-  const { unread: unreadComments } = await getUnreadCommentsFor(v, tasks);
-  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals, unread_comments: unreadComments };
+  const [cmtUnreadRes, apprSeenTs] = await Promise.all([
+    getUnreadCommentsFor(v, tasks),
+    ensureApprSeenBaseline(+v.m),
+  ]);
+  const apprResultUnread = allAppr.filter(a => +a.requester_id === +v.m
+    && (a.status === 'approved' || a.status === 'rejected') && a.resolved_at
+    && (Date.parse(a.resolved_at) || 0) > apprSeenTs).length;
+  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals, unread_comments: cmtUnreadRes.unread, appr_result_unread: apprResultUnread };
 }
 async function computeReminders(v) {
   const mine = await assemble();
@@ -622,19 +682,32 @@ async function computeReminders(v) {
       }
       if (t.owners.includes(m.id) && t.due_date && t.due_date < today) entries.push({ type: 'task', cat: t.category || '任务', task: t.title, tag: `整体已逾期${diff(today, t.due_date)}天`, overdue: true });
     }
+    // 未读沟通并入每日提醒：复用 assemble 已取的评论元数据与 settings 游标，不新增逐人查询、不发单独邮件
+    const visTasks = filterFor(mine, { role: m.role, m: m.id });
+    const unreadMap = computeUnreadComments(visTasks, mine.cmtMeta || [], (mine.cmtCursors || {})[m.id] || {}, m.id).unread;
+    for (const [tid, u] of Object.entries(unreadMap)) {
+      const t = mine.tasks.find(x => +x.id === +tid);
+      if (!t) continue;
+      entries.push({ type: 'comment', cat: t.category || '任务', task: t.title, count: u.count, author: u.last_author || '同事', tag: `${u.count} 条未读沟通` });
+    }
     if (m.role === 'boss') {
-      const stale = allAppr.filter(a => a.status === 'pending' && a.kind === 'complete' && a.created_at && Date.parse(a.created_at) < staleBefore);
-      if (stale.length) entries.push({ type: 'approval', cat: '审批', task: '完结申请待审批', count: stale.length, titles: stale.map(a => a.title || ('#' + a.task_id)), tag: '已超24小时', overdue: true });
+      const kindLabels = [['complete', '完结申请待审批'], ['publish', '发布申请待审批'], ['delete', '删除申请待审批'], ['reopen', '重开申请待审批']];
+      for (const [kind, label] of kindLabels) {
+        const stale = allAppr.filter(a => a.status === 'pending' && a.kind === kind && a.created_at && Date.parse(a.created_at) < staleBefore);
+        if (stale.length) entries.push({ type: 'approval', cat: '审批', task: label, kind, count: stale.length, titles: stale.slice(0, 8).map(a => a.title || ('#' + a.task_id)), tag: '已超24小时', overdue: true });
+      }
     }
     if (entries.length) {
       const plain = entries.map(e => e.type === 'node'
         ? `· [${e.cat}] ${e.task}\n      「${e.node}」 — ${e.tag}`
         : e.type === 'approval'
-          ? `· [${e.cat}] ${e.count} 项完结申请待审批已超过 24 小时：${e.titles.join('、')}`
-          : `· [${e.cat}] ${e.task} — ${e.tag}（你负责）`).join('\n\n');
+          ? `· [${e.cat}] ${e.count} 项${e.task}已超过 24 小时：${e.titles.join('、')}`
+          : e.type === 'comment'
+            ? `· [未读沟通] ${e.task} — 有 ${e.count} 条新意见（最新：${e.author}），打开工作台查看`
+            : `· [${e.cat}] ${e.task} — ${e.tag}（你负责）`).join('\n\n');
       items.push({
         member_id: m.id, name: m.name, email: m.email, wechat_notify: !!m.wechat_notify, entries,
-        content: `【行政后勤工作台】${m.name}，${today}。以下 ${entries.length} 项需要你跟进：\n\n${plain}\n\n────────────\n打开工作台查看并勾选完成：${SITE_URL}\n（勾选完成后，次日不再提醒该项）`
+        content: `【行政后勤工作台】${m.name}，${today}。以下 ${entries.length} 项需要你跟进：\n\n${plain}\n\n────────────\n打开工作台查看：${SITE_URL}\n（对应事项处理或查看后，次日不再提醒；当天不重复发送）`
       });
     }
   }
@@ -818,7 +891,8 @@ const server = http.createServer(async (req, res) => {
       const lk = await beginTaskWrite(v, nds[0].task_id, b.lock_token);
       if (lk.error) return json(res, lk.error.status, lk.error.body);
       try {
-        const upd = (await patch('nodes', `id=eq.${b.id}`, { done: !!b.done, done_at: b.done ? new Date().toISOString() : null }))[0];
+        // 本人/负责人手动勾选或重开节点：清除“负责人代完结”标记，避免误标来源
+        const upd = (await patch('nodes', `id=eq.${b.id}`, { done: !!b.done, done_at: b.done ? new Date().toISOString() : null, closed_via: null }))[0];
         logActivity(nds[0].task_id, +v.m, v.n, (b.done ? '完成节点：' : '重开节点：') + nds[0].name);
         const sync = await syncTaskAfterNodeToggle(v, nds[0].task_id, !!b.done);
         return json(res, 200, { ...upd, task_status: sync.status, pending: !!sync.pending, approval_id: sync.approval_id || null, kind: sync.kind || null });
@@ -902,7 +976,11 @@ const server = http.createServer(async (req, res) => {
         for (const nid of (b.node_delete || []).map(Number).filter(Boolean)) await del('nodes', `id=eq.${nid}`);
         for (const n of b.nodes) {
           if (!n || !String(n.name || '').trim()) continue;
-          if (n.id) await patch('nodes', `id=eq.${+n.id}`, { name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: !!n.done });
+          if (n.id) {
+            const nPatch = { name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: !!n.done };
+            if (!n.done) nPatch.closed_via = null; // 编辑中取消勾选时同步清标记；保持勾选则不动原标记
+            await patch('nodes', `id=eq.${+n.id}`, nPatch);
+          }
           else await post('nodes', [{ task_id: id, name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: false }]);
         }
       }
@@ -950,9 +1028,12 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && p === '/api/comments/unread') {
-      // 轻量轮询接口：只返回未读计数/元信息与评论总数，不拉评论正文
-      const mine = await assemble();
+      // 轻量轮询接口：同步未读沟通计数、评论总数与审批结果未读数（不拉评论正文）
+      const [mine, apprSeen, allAppr] = await Promise.all([assemble(), readApprSeenState(+v.m), getApprovals()]);
       const r = await getUnreadCommentsFor(v, filterFor(mine, v));
+      r.appr_result_unread = apprSeen.exists
+        ? allAppr.filter(a => +a.requester_id === +v.m && (a.status === 'approved' || a.status === 'rejected') && a.resolved_at && (Date.parse(a.resolved_at) || 0) > apprSeen.ts).length
+        : 0;
       return json(res, 200, r);
     }
     if (req.method === 'POST' && p === '/api/comment/read') {
@@ -964,7 +1045,30 @@ const server = http.createServer(async (req, res) => {
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
       const r = await advanceCmtCursor(v.m, tid, seenAt);
       if (!r.ok) return json(res, 409, { error: '已读标记并发冲突，请稍后刷新' });
-      return json(res, 200, { ok: true, cursor: r.cursor });
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/comment/read-all') {
+      // 全部标为已读：前端传各未读事项「当前展示的最新评论时间」，批量单次 CAS 合并，越权任务直接忽略
+      const b = await readBody(req);
+      if (!Array.isArray(b.items) || b.items.length > 100) return json(res, 400, { error: 'items 必须为不超过 100 项的数组' });
+      const mine = await assemble();
+      const allowed = new Set(filterFor(mine, v).map(t => +t.id));
+      const updates = {};
+      for (const it of b.items) {
+        const tid = +(it && it.task_id), ts = Number(it && it.seen_at);
+        if (allowed.has(tid) && Number.isFinite(ts) && ts > 0) updates[String(tid)] = ts;
+      }
+      const r = await advanceCmtCursors(v.m, updates);
+      if (!r.ok) return json(res, 409, { error: '并发冲突，请稍后刷新' });
+      return json(res, 200, { ok: true, updated: Object.keys(updates).length });
+    }
+    if (req.method === 'POST' && p === '/api/approvals/mark-seen') {
+      // 审批结果红点标已读：monotonic 游标 + CAS，防并发回退
+      const b = await readBody(req); const seenAt = Number(b.seen_at);
+      if (!Number.isFinite(seenAt) || seenAt <= 0) return json(res, 400, { error: '缺少有效 seen_at' });
+      const r = await advanceApprSeenCursor(+v.m, seenAt);
+      if (!r.ok) return json(res, 409, { error: '并发冲突，请稍后刷新' });
+      return json(res, 200, { ok: true });
     }
     if (req.method === 'GET' && p === '/api/comments') {
       const tid = +u.searchParams.get('task_id'); if (!tid) return json(res, 400, { error: '缺少 task_id' });
@@ -1069,7 +1173,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const nodes = await getRows('nodes', `task_id=eq.${id}`);
         const undone = nodes.filter(n => !n.done);
-        for (const n of undone) await patch('nodes', `id=eq.${n.id}`, { done: true, done_at: new Date().toISOString() });
+        for (const n of undone) await patch('nodes', `id=eq.${n.id}`, { done: true, done_at: new Date().toISOString(), closed_via: 'boss_force' });
         await patch('tasks', `id=eq.${id}`, { status: 'done', completed_at: new Date().toISOString() });
         await logActivity(id, +v.m, v.n, undone.length ? '负责人直接完结：' + undone.length + ' 个未勾选节点视为完成' : '负责人直接完结任务');
         await closePendingComplete(id, 'approved', '负责人直接完结', v.n || '');
@@ -1172,7 +1276,7 @@ const server = http.createServer(async (req, res) => {
           if (pl.node_id) {
             const nd = (await getRows('nodes', `id=eq.${+pl.node_id}&task_id=eq.${tid}`))[0];
             if (!nd) { stamp.status = 'rejected'; stamp.note = '关联节点已不存在'; await casAppr(rec, { ...a, ...stamp }); return json(res, 409, { error: '关联节点已不存在，重开申请已关闭' }); }
-            await patch('nodes', `id=eq.${+pl.node_id}`, { done: false, done_at: null });
+            await patch('nodes', `id=eq.${+pl.node_id}`, { done: false, done_at: null, closed_via: null });
             target = 'doing';
             await logActivity(tid, +v.m, v.n, '重开申请获批：节点「' + (nd.name || '') + '」已重开，任务退回进行中（申请人：' + (a.requester_name || '') + '）');
           } else {

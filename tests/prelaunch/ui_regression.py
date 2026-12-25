@@ -493,7 +493,8 @@ def main():
                         filter_ok = page.evaluate("() => DATA.tasks.filter(matchQ).filter(matchF).length") == member_total
                         stale_filter = inherited == "" and filter_ok
                         record("UI-16", "共享浏览器退出后，下一位用户不继承上一位搜索筛选（旧 UX-01）", stale_filter, f"inherited={inherited!r} visible={page.evaluate('() => DATA.tasks.filter(matchQ).filter(matchF).length')} total={member_total}", "medium")
-                        record("UI-17", "普通成员只见自己参与的任务；可发起但管理/审批入口隐藏", CREATED_ID in member_ids and 2 not in member_ids and page.locator("#btnTask").is_visible() and not page.locator("#btnAppr").is_visible() and not page.locator("#tabAdmin").is_visible() and not page.locator("#rnAdmin").is_visible(), f"ids={member_ids} btnTask={page.locator('#btnTask').is_visible()} btnAppr={page.locator('#btnAppr').is_visible()} tabAdmin={page.locator('#tabAdmin').is_visible()} rnAdmin={page.locator('#rnAdmin').is_visible()}", "high")
+                        btn_appr_txt = page.locator("#btnAppr").inner_text()
+                        record("UI-17", "普通成员只见自己参与的任务；管理页签隐藏、可见「我的申请」入口（V1.6 放开本人申请查询）", CREATED_ID in member_ids and 2 not in member_ids and page.locator("#btnTask").is_visible() and page.locator("#btnAppr").is_visible() and "我的申请" in btn_appr_txt and not page.locator("#tabAdmin").is_visible() and not page.locator("#rnAdmin").is_visible(), f"ids={member_ids} btnTask={page.locator('#btnTask').is_visible()} btnAppr={btn_appr_txt!r} tabAdmin={page.locator('#tabAdmin').is_visible()} rnAdmin={page.locator('#rnAdmin').is_visible()}", "high")
                         page.locator("#q").fill(TAG)
                         page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)
                         page.locator("#app .task .tt.clkrow").first.click()
@@ -1032,6 +1033,185 @@ def main():
                         api(BASE, "/api/task/delete", {"id": tid}, token=bt41)
             except Exception as e:  # noqa: BLE001
                 record("UI-41", "沟通提醒面板与移动端", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-42：成员「我的申请」入口 + 驳回结果红点（轮询出现）→ 点开看到原因并消除，无审批按钮
+            try:
+                bctx42 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p42 = bctx42.new_page(); attach(p42, "my-appr")
+                p42.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p42.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p42, "张三", "zhangsan-code")
+                wait_app(p42, "个人视图")
+                close_setup_if_open(p42, "张三-42")
+                p42.wait_for_timeout(300)
+                p42.locator("#btnTask").click()
+                p42.wait_for_selector("#mTask.on", timeout=10000)
+                p42.fill("#t_title", TAG + "_我的申请闭环")
+                p42.locator("#t_collab .chip", has_text="李四").locator("input").check()
+                p42.locator("#t_save").click()
+                p42.wait_for_function("(tag) => (DATA.approvals||[]).some(a => a.kind==='publish' && a.title.indexOf(tag)>-1)", arg=TAG + "_我的申请闭环", timeout=15000)
+                has_prog_btn = p42.locator("#app button", has_text="查看进度").count() >= 1
+                has_appr_entry = p42.locator("#btnAppr").is_visible() and "我的申请" in p42.locator("#btnAppr").inner_text()
+                bt42 = api_login(BASE, "董理", "boss-code")
+                _, rows42 = api(BASE, "/api/approvals", token=bt42)
+                target42 = next(a for a in rows42 if a.get("title") == TAG + "_我的申请闭环" and a.get("status") == "pending")
+                api(BASE, "/api/approval/resolve", {"id": target42["id"], "action": "reject", "note": "预算不足请先压缩报价"}, token=bt42)
+                p42.evaluate("() => pollUnread()")
+                p42.wait_for_function("() => document.getElementById('btnAppr').classList.contains('appr-unread')", timeout=10000)
+                btn_txt_red = p42.locator("#btnAppr").inner_text()
+                p42.locator("#btnAppr").click()
+                p42.wait_for_selector("#mAppr.on", state="visible", timeout=10000)
+                p42.wait_for_function("() => { const el=document.getElementById('apprList'); return el && el.innerText.includes('预算不足请先压缩报价'); }", timeout=10000)
+                list_txt = p42.locator("#apprList").inner_text()
+                titles42 = p42.locator("#apprTitle").inner_text()
+                btn_labels = p42.locator("#apprList button").all_inner_texts()
+                no_judge_btns = not any(x in ("批准", "驳回") for x in btn_labels)
+                p42.wait_for_timeout(700)
+                cleared_red = "appr-unread" not in (p42.locator("#btnAppr").get_attribute("class") or "")
+                st_r42, b_r42 = api(BASE, "/api/bootstrap", token=api_login(BASE, "张三", "zhangsan-code"))
+                persisted0 = b_r42.get("appr_result_unread") == 0
+                ok42 = (has_prog_btn and has_appr_entry and "新结果" in btn_txt_red and "我的申请" in titles42
+                        and "已驳回" in list_txt and "预算不足请先压缩报价" in list_txt and no_judge_btns and cleared_red and persisted0)
+                record("UI-42", "成员「我的申请」入口/进度按钮 + 驳回原因展示 + 结果红点轮询出现与打开消除持久化、无越权审批按钮", ok42,
+                       f"prog={has_prog_btn} entry={has_appr_entry} red={btn_txt_red!r} cleared={cleared_red} persisted={persisted0} btns={btn_labels}", "high")
+                bctx42.close()
+            except Exception as e:  # noqa: BLE001
+                record("UI-42", "成员我的申请与结果红点", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-43：代完结 closed_via 标签（本人勾无标、代勾有标、重勾清标）+ advanceStatus toast 不弹 alert + 重置按钮移到管理视图
+            try:
+                bt43 = api_login(BASE, "董理", "boss-code")
+                _, add43 = api(BASE, "/api/task/add", {"title": TAG + "_代完结标签", "owners": [2], "collaborators": [3], "nodes": [{"name": "节点甲本人", "member_id": 2}, {"name": "节点乙代勾", "member_id": 3}]}, token=bt43)
+                t43 = add43.get("task_id")
+                ctx43 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p43 = ctx43.new_page(); attach(p43, "closedvia")
+                p43.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p43.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p43, "董理", "boss-code")
+                wait_app(p43, "负责人视图")
+                close_setup_if_open(p43, "董理-43")
+                # 张三本人先勾自己的甲节点（成员勾自己节点不触发老板直完结），老板随后对剩余乙节点点「直接完结」
+                ztok43 = api_login(BASE, "张三", "zhangsan-code")
+                _, b43_pre = api(BASE, "/api/bootstrap", token=bt43)
+                nA43 = next(n for t in b43_pre["tasks"] if t["id"] == t43 for n in t["nodes"] if n["name"] == "节点甲本人")
+                api(BASE, "/api/node/toggle", {"id": nA43["id"], "done": True}, token=ztok43)
+                p43.evaluate("() => load(true)")
+                p43.wait_for_function("(tid) => { const t=DATA.tasks.find(x=>x.id===tid); return t && t.nodes.find(n=>n.name==='节点甲本人').done && t.status!=='done'; }", arg=t43, timeout=10000)
+                card43 = p43.locator("#app .card", has=p43.locator(".mname", has_text="张三")).first.locator(".task", has_text=TAG + "_代完结标签").first
+                fb43 = card43.locator(".foldbtn")
+                if fb43.get_attribute("aria-expanded") != "true":
+                    fb43.click(); p43.wait_for_timeout(200)
+                card43.locator("[data-force-close]").first.click()
+                p43.wait_for_selector(f'#app .arch-body .task[data-task="{t43}"]', state="attached", timeout=10000)
+                p43.evaluate("(tid) => openDetail(tid)", t43)
+                p43.wait_for_selector("#mDetail.on", state="visible", timeout=10000)
+                tag_a = p43.locator("#mDetail .node", has_text="节点甲本人").locator(".closedvia-tag").count()
+                tag_b = p43.locator("#mDetail .node", has_text="节点乙代勾").locator(".closedvia-tag").count()
+                tag_b_txt = p43.locator("#mDetail .node", has_text="节点乙代勾").locator(".closedvia-tag").inner_text() if tag_b else ""
+                shot(p43, "ui43-closedvia.png")
+                p43.keyboard.press("Escape"); p43.wait_for_timeout(250)
+                # 手动重开节点乙 → closed_via 清空，代完结标签消失
+                api(BASE, "/api/node/toggle", {"id": next(n["id"] for t in api(BASE, "/api/bootstrap", token=bt43)[1]["tasks"] if t["id"] == t43 for n in t["nodes"] if n["name"] == "节点乙代勾"), "done": False}, token=bt43)
+                _, b43 = api(BASE, "/api/bootstrap", token=bt43)
+                nB_after = next(n for t in b43["tasks"] if t["id"] == t43 for n in t["nodes"] if n["name"] == "节点乙代勾")
+                cv_cleared = not nB_after.get("closed_via")
+
+                # advanceStatus 转审批改 toast：把任务推到 review 再由成员张三推进到 done（转完结审批）
+                api(BASE, "/api/node/toggle", {"id": nB_after["id"], "done": True}, token=bt43)  # 张三甲勾/乙勾齐（单人勾齐协作任务会转审批，稍后撤销）
+                # 直接重置任务为 review 状态用于测试推进按钮
+                _, add43b = api(BASE, "/api/task/add", {"title": TAG + "_推进toast", "owners": [2], "collaborators": [3], "nodes": [{"name": "推进甲", "member_id": 2}]}, token=bt43)
+                t43b = add43b.get("task_id")
+                api(BASE, "/api/task/status", {"id": t43b, "status": "review"}, token=bt43)
+                ctx43m = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                pm43 = ctx43m.new_page(); attach(pm43, "advance-toast")
+                pm43.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                pm43.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(pm43, "张三", "zhangsan-code")
+                wait_app(pm43, "个人视图")
+                close_setup_if_open(pm43, "张三-43m")
+                dlg_before = len(DIALOGS)
+                pm43.evaluate("(tid) => openDetail(tid)", t43b)
+                pm43.wait_for_selector("#mDetail.on", state="visible", timeout=10000)
+                adv_btn = pm43.locator("#mDetail .dfoot button.pri", has_text="推进到")
+                adv_btn.click()
+                pm43.wait_for_function("() => { const el=document.getElementById('toasts'); return el && el.innerText.includes('待负责人'); }", timeout=10000)
+                no_alert_adv = len(DIALOGS) == dlg_before
+                ctx43m.close()
+
+                # mRem 无重置按钮；管理视图有重置按钮
+                p43.evaluate("() => openReminders()")
+                p43.wait_for_selector("#mRem.on", state="visible", timeout=10000)
+                no_reset_in_rem = p43.locator("#mRem button", has_text="重置今日已发").count() == 0
+                rem_hint = p43.locator("#remHint").inner_text()
+                p43.keyboard.press("Escape"); p43.wait_for_timeout(250)
+                p43.evaluate("() => setView('admin')")
+                p43.wait_for_timeout(300)
+                has_reset_in_admin = p43.locator("#app button", has_text="重置今日已发").count() == 1
+                ctx43.close()
+                ok43 = (tag_a == 0 and tag_b == 1 and tag_b_txt == "代完结" and cv_cleared and no_alert_adv
+                        and no_reset_in_rem and "负责人" in rem_hint and has_reset_in_admin)
+                record("UI-43", "代完结标识显示与重勾清除 + advanceStatus 转审批 toast 化 + 重置今日已发移至管理视图", ok43,
+                       f"tagA={tag_a} tagB={tag_b} cleared={cv_cleared} noAlert={no_alert_adv} noResetRem={no_reset_in_rem} adminReset={has_reset_in_admin}", "high")
+                for tid in (t43, t43b):
+                    if tid:
+                        api(BASE, "/api/task/delete", {"id": tid}, token=bt43)
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-43", "代完结标识与交互小项", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-44：会话内「新」标签保留 + 发评论不误标旧评论为「新」 + 未读面板「全部标为已读」持久化
+            try:
+                bt44 = api_login(BASE, "董理", "boss-code")
+                lt44 = api_login(BASE, "李四", "lisi-code")
+                tids44 = []
+                for s in ("_留存甲", "_留存乙"):
+                    _, r = api(BASE, "/api/task/add", {"title": TAG + s, "owners": [2], "collaborators": [3], "nodes": [{"name": "留存节点", "member_id": 2}]}, token=bt44)
+                    tids44.append(r.get("task_id"))
+                api(BASE, "/api/comment", {"task_id": tids44[0], "body": "第一条待看的新意见"}, token=lt44)
+                api(BASE, "/api/comment", {"task_id": tids44[1], "body": "第二个任务的未读意见"}, token=lt44)
+                ctx44 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p44 = ctx44.new_page(); attach(p44, "fresh-keep")
+                p44.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p44.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p44, "张三", "zhangsan-code")
+                wait_app(p44, "个人视图")
+                close_setup_if_open(p44, "张三-44")
+                p44.wait_for_function("(tid) => !!UNREAD_CMT[tid]", arg=tids44[0], timeout=10000)
+                p44.evaluate("(tid) => openDetail(tid, true)", tids44[0])
+                p44.wait_for_selector("#mDetail.on #cmtList .cmt.new", state="attached", timeout=10000)
+                first_new_cnt = p44.locator("#cmtList .cmt.new").count()
+                p44.keyboard.press("Escape")
+                p44.wait_for_timeout(350)
+                # 第二次普通打开（不带 fromUnread）→ 会话内仍保留「新」标记
+                p44.evaluate("(tid) => openDetail(tid)", tids44[0])
+                p44.wait_for_selector("#mDetail.on #cmtList .cmt", state="attached", timeout=10000)
+                p44.wait_for_timeout(300)
+                second_new_cnt = p44.locator("#cmtList .cmt.new").count()
+                # 张三回复一条 → 回复后不应把别人的历史评论误标为「新」
+                p44.fill("#cmtInput", "收到，我来跟进")
+                p44.locator("#cmtSend").click()
+                p44.wait_for_function("() => !CMT_SUBMITTING && document.getElementById('cmtList') && document.getElementById('cmtList').innerText.includes('收到，我来跟进')", timeout=10000)
+                after_reply_new = p44.locator("#cmtList .cmt.new").count()
+                p44.keyboard.press("Escape"); p44.wait_for_timeout(300)
+                # 打开未读面板点击「全部标为已读」
+                p44.locator("#btnCmtUnread").click()
+                p44.wait_for_selector("#mUnread.on", state="visible", timeout=10000)
+                all_btn_vis = p44.locator("#btnCmtAllRead").is_visible()
+                p44.locator("#btnCmtAllRead").click()
+                p44.wait_for_function("() => Object.keys(UNREAD_CMT).length === 0", timeout=10000)
+                p44.wait_for_timeout(600)
+                hdr_hidden = not p44.locator("#btnCmtUnread").is_visible()
+                _, u_srv = api(BASE, "/api/comments/unread", token=api_login(BASE, "张三", "zhangsan-code"))
+                srv_empty = not (u_srv.get("unread") or {})
+                ctx44.close()
+                ok44 = (first_new_cnt == 1 and second_new_cnt == 1 and after_reply_new == 0 and all_btn_vis and hdr_hidden and srv_empty)
+                record("UI-44", "会话内保留「新」标记/回复后清除 + 未读面板全部标已读（本地与服务器同步清空）", ok44,
+                       f"first={first_new_cnt} reopen={second_new_cnt} afterReplyNew={after_reply_new} allBtn={all_btn_vis} hdrHidden={hdr_hidden} srvEmpty={srv_empty}", "high")
+                for tid in tids44:
+                    if tid:
+                        api(BASE, "/api/task/delete", {"id": tid}, token=bt44)
+            except Exception as e:  # noqa: BLE001
+                record("UI-44", "会话新标记与全部已读", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
 
             browser.close()
     finally:

@@ -5,10 +5,10 @@
 ## 本地回归（推荐，可重复）
 
 ```powershell
-# 服务端：mock 数据库 + 真实 server.js，28 项权限/校验/会话/节点联动/审批治理测试
+# 服务端：mock 数据库 + 真实 server.js，31 项权限/校验/会话/节点联动/审批治理测试
 node tests/prelaunch/server_check.js
 
-# 浏览器 E2E：Playwright Chromium，45 项（含多用户、优先级/协作/软锁、节点进度与折叠、节点联动完结/重开、已完成归档折叠与划线范围、管理视图归档切换、重开审批 UI、冲突草稿、CSV/XSS、键盘弹层、390px 手机）
+# 浏览器 E2E：Playwright Chromium，48 项（含多用户、优先级/协作/软锁、节点进度与折叠、节点联动完结/重开、已完成归档折叠与划线范围、管理视图归档切换、重开审批 UI、冲突草稿、CSV/XSS、键盘弹层、390px 手机）
 $env:PYTHONIOENCODING='utf-8'
 python tests/prelaunch/ui_regression.py
 

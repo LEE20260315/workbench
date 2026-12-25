@@ -403,6 +403,24 @@ def main():
         except Exception as e:
             record("MAIL-14", "summary_mode 三档语义", False, repr(e), "medium")
 
+        # 11b. HTML 模板渲染新条目类型：未读沟通卡片 + 按类型命名的审批卡片 + 通用页脚说明
+        apiM = FakeApi()
+        try:
+            with SenderEnv(apiM) as env:
+                mod = env.load_module()
+                html = mod.render_html("张三", TODAY, [
+                    {"type": "comment", "cat": "后勤", "task": "水电核算", "count": 2, "author": "董理", "tag": "2 条未读沟通"},
+                    {"type": "approval", "cat": "审批", "task": "发布申请待审批", "kind": "publish", "count": 1, "titles": ["年会采购"], "tag": "已超24小时", "overdue": True},
+                    {"type": "approval", "cat": "审批", "task": "完结申请待审批", "kind": "complete", "count": 3, "titles": ["绿化养护"], "tag": "已超24小时", "overdue": True},
+                ], "https://workbench.test")
+            ok = ("2 条新沟通意见" in html and "最新：董理" in html
+                  and "[审批] 发布申请待审批" in html and "[审批] 完结申请待审批" in html
+                  and "年会采购" in html and "绿化养护" in html
+                  and "当天不重复发送" in html and "勾选完成后，次日不再提醒" not in html)
+            record("MAIL-15", "HTML 邮件模板渲染未读沟通与分类型审批卡片、页脚说明更新准确", ok, f"len={len(html)}", "medium")
+        finally:
+            apiM.close()
+
         # 11. 状态文件损坏的检查在上面，此处再检查空 pending 的正式发送正常退出 0。
         api8 = FakeApi(); api8.items = []
         try:

@@ -210,6 +210,8 @@ main{padding:26px 22px;max-width:1180px;margin:0 auto}
 .cmt-b{margin-top:5px;font-size:13.5px;line-height:1.6;color:#3d382f;word-break:break-word}
 /* V1.5：沟通未读红点与提醒入口 */
 .urdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--over);flex:none}
+#btnAppr.appr-unread{background:var(--over-l);color:var(--over);border-color:#e5bfb7;font-weight:600}
+.closedvia-tag{flex:none;font-size:10.5px;color:var(--sub);background:var(--surface2);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
 .cslot{display:inline-flex;align-items:center;flex:none}
 .cmtbadge.unread{background:var(--over-l);color:var(--over);border-color:#e5bfb7;font-weight:600;gap:4px;cursor:pointer}
 .cmtbadge.unread:hover{background:#f2d8d2}
@@ -386,9 +388,9 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
     <span class="who" id="who"></span>
     <button type="button" class="ghost" id="btnCmtUnread" onclick="openUnreadCmt()" style="display:none;flex:none" aria-live="polite"></button>
     <button class="ghost" onclick="openReminders()">今日提醒</button>
+    <button type="button" class="ghost" id="btnAppr" onclick="openApprovals()" style="display:none;flex:none">🗂 待审批</button>
     <button id="btnAdd" onclick="openMember()" style="display:none">+ 成员</button>
     <button class="ghost" id="btnTask" onclick="openTask()" style="display:none">＋ 发起/分派工作</button>
-    <button class="ghost" id="btnAppr" onclick="openApprovals()" style="display:none">🗂 待审批</button>
     <button class="icon" onclick="openSettings()">⚙ 设置</button>
     <button class="icon" onclick="logout()">⏻ 退出</button>
   </div>
@@ -430,10 +432,9 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 <div class="modal" id="mRem" role="dialog" aria-modal="true" aria-labelledby="remTitle"><div class="box">
   <button type="button" class="close" aria-label="关闭今日提醒" onclick="closeBox('mRem')">✕ 关闭</button>
   <h3 id="remTitle">今日提醒预览</h3>
-  <div class="hint">按今天未完成事项自动生成。<b>负责人（董理）看到全员催办清单</b>，便于统一发送；成员登录只看自己的。接入发信脚本后自动送达各自邮箱。</div>
+  <div class="hint" id="remHint">按今天未完成事项自动生成。</div>
   <div id="rlist" style="margin-top:14px"></div>
   <div class="mfoot" id="remActions" style="display:none">
-    <button class="mini danger" onclick="resetSent()">重置今日已发（让脚本可重发）</button>
     <button class="mini pri" onclick="copyReminders()">复制催办清单</button>
   </div>
 </div></div>
@@ -494,14 +495,14 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 <div class="modal" id="mAppr" role="dialog" aria-modal="true" aria-labelledby="apprTitle"><div class="box" style="max-width:640px">
   <button type="button" class="close" aria-label="关闭审批面板" onclick="closeBox('mAppr')">✕ 关闭</button>
   <h3 id="apprTitle">🗂 审批 · 发布 / 删除 / 完结</h3>
-  <div class="hint">涉及其他同事的「发布、删除、完结」申请在这里处理：批准后生效，驳回后不会发布/删除/完结。</div>
+  <div class="hint" id="apprHint">涉及其他同事的「发布、删除、完结」申请在这里处理：批准后生效，驳回后不会发布/删除/完结。</div>
   <div id="apprList" style="margin-top:14px"><div class="empty">加载中…</div></div>
 </div></div>
 
 <div class="modal" id="mUnread" role="dialog" aria-modal="true" aria-labelledby="unreadTitle"><div class="box" style="max-width:620px">
   <button type="button" class="close" aria-label="关闭沟通提醒面板" onclick="closeBox('mUnread')">✕ 关闭</button>
   <h3 id="unreadTitle">沟通提醒 · 未读新意见</h3>
-  <div class="hint">同事在以下事项里写了新的沟通记录。点击任一条直接进入详情并定位到新内容；打开详情后红点自动消除。</div>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><div class="hint" style="margin:0">同事在以下事项里写了新的沟通记录。点击任一条直接进入详情并定位到新内容；打开详情后红点自动消除。</div><button type="button" class="mini ghost" id="btnCmtAllRead" onclick="markAllUnreadRead()" style="display:none;flex:none">全部标为已读</button></div>
   <div id="unreadList" style="margin-top:14px"></div>
 </div></div>
 
@@ -532,7 +533,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 
 <script>
 let DATA=null,VIEW='people',TOKEN=localStorage.getItem('wb_token')||'',ROLE='',setupShown=false,nid=0,QUERY='',F={owner:'',cat:'',status:''},SORT='pri',ENTER=true;
-const APP_VERSION='V1.5 (2026-12-25)';
+const APP_VERSION='V1.6 (2026-12-25)';
 let BOARD_COLLAPSED={done:true},NODES_OPEN={};
 const PEOPLE_DONE_OPEN={};
 let ADMIN_SHOW_DONE=false;
@@ -546,7 +547,7 @@ function saveFilters(){try{localStorage.setItem('wb_filters',JSON.stringify({q:Q
 function saveBoardFold(){try{localStorage.setItem('wb_board_collapsed',JSON.stringify(BOARD_COLLAPSED));}catch(e){}}
 function newKey(){try{return crypto.randomUUID()}catch(e){return 'k-'+Date.now()+'-'+Math.random().toString(36).slice(2)}}
 function resetFilters(){QUERY='';F={owner:'',cat:'',status:''};SORT='pri';try{localStorage.removeItem('wb_filters')}catch(e){}const q=document.getElementById('q');if(q)q.value='';}
-function resetClientSession(){DATA=null;ROLE='';setupShown=false;CMT_TASK=null;remCache=[];TASK_OPEN_SEQ++;clearTaskLock();NODES_OPEN={};TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';CMT_SUBMITTING=false;MODAL_OPEN=null;MODAL_FOCUS=null;document.querySelectorAll('.modal.on').forEach(m=>m.classList.remove('on'));setBackgroundInert(false);resetFilters();ADMIN_SHOW_DONE=false;}
+function resetClientSession(){DATA=null;ROLE='';setupShown=false;CMT_TASK=null;UNREAD_CMT={};for(const k in SESSION_FRESH)delete SESSION_FRESH[k];remCache=[];TASK_OPEN_SEQ++;clearTaskLock();NODES_OPEN={};TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';CMT_SUBMITTING=false;MODAL_OPEN=null;MODAL_FOCUS=null;document.querySelectorAll('.modal.on').forEach(m=>m.classList.remove('on'));setBackgroundInert(false);resetFilters();ADMIN_SHOW_DONE=false;}
 const S={todo:'待开始',doing:'进行中',review:'待验收',done:'已完成'};
 function esc(s){return (s==null?'':String(s)).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]))}
 function api(path,opt){opt=opt||{};opt.headers=Object.assign({'Content-Type':'application/json'},opt.headers||{});if(TOKEN)opt.headers['Authorization']='Bearer '+TOKEN;return fetch(path,opt).then(async r=>{if(r.status===401){needLogin();throw new Error('登录失效')}const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||('请求失败 '+r.status));e.code=d.code;e.lock=d.lock;e.status=r.status;throw e}return d})}
@@ -556,9 +557,9 @@ function needLogin(message){try{localStorage.removeItem('wb_token')}catch(e){}TO
 function doLogin(){const name=l_name.value.trim(),code=l_code.value;if(!name){l_err.textContent='请输入姓名';l_name.focus();return}if(!code){l_err.textContent='请输入口令';l_code.focus();return}l_err.textContent='';l_btn.disabled=true;fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,code})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok||d.error){l_err.textContent=d.error||('登录失败 '+r.status);return}TOKEN=d.token;try{localStorage.setItem('wb_token',TOKEN)}catch(e){}ROLE=d.user.role;l_code.value='';enterApp()}).catch(()=>l_err.textContent='网络错误，请重试').finally(()=>{l_btn.disabled=false})}
 function logout(){const t=TOKEN;const finish=()=>{try{localStorage.removeItem('wb_token')}catch(e){}TOKEN='';needLogin()};if(!t){finish();return}fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:'{}'}).then(()=>{},()=>{}).then(finish)}
 function enterApp(){login.style.display='none';hd.style.display='flex';mn.style.display='block';setupShown=false;ENTER=true;load()}
-function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-block':'none';btnTask.style.display='inline-block';btnAppr.style.display=boss?'inline-block':'none';tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';if(!boss&&VIEW==='admin')setView('people')}
+function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-block':'none';btnTask.style.display='inline-block';btnAppr.style.display='inline-block';tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';if(!boss&&VIEW==='admin')setView('people')}
 function apprCount(){return (DATA&&DATA.approvals||[]).length}
-function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;el.textContent=ROLE==='boss'?('🗂 待审批'+(apprCount()?'（'+apprCount()+'）':'')):'🗂 审批'}
+function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;const ru=(DATA&&DATA.appr_result_unread)||0;if(ROLE==='boss'){el.textContent='🗂 待审批'+(apprCount()?('（'+apprCount()+'）'):'');el.classList.remove('appr-unread');return}el.innerHTML=ru>0?'<i class="urdot" aria-hidden="true"></i> 我的申请（新结果 '+ru+'）':'🗂 我的申请';el.classList.toggle('appr-unread',ru>0)}
 function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;UNREAD_CMT=d.unread_comments||{};ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();refreshApprBtn();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
 function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';VIEW=v;ENTER=true;document.querySelectorAll('.tab,.bn,.rn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render()}
 function toggleRail(){const c=document.body.classList.toggle('rail-collapsed');try{localStorage.setItem('wb_rail_collapsed',c?'1':'0')}catch(e){}const b=document.querySelector('.railfold');if(b)b.setAttribute('title',c?'展开筛选面板':'收起筛选面板')}
@@ -647,13 +648,14 @@ function renderAdmin(list){
   const activeN=DATA.members.filter(m=>m.active!==false).length;
   h+='<div class="atask"><div class="ttl">共 '+DATA.members.length+' 人（启用 '+activeN+' 人）</div><button class="mini ghost" onclick="openMember()">+ 添加成员</button></div>';
   DATA.members.forEach(m=>{const noE=!m.email||/@example\.com$/i.test(m.email);const off=m.active===false;h+=`<div class="amember"${off?' style="opacity:.8"':''}><div class="avatar" style="width:34px;height:34px;font-size:15px;background:${m.color}">${esc((m.name||'')[0])}</div><div class="info"><b>${esc(m.name)}</b> ${m.role==='boss'?'<span class="tag">负责人</span>':''}${off?'<span class="tag">已停用</span>':''}<div class="meta" style="font-size:12px;color:var(--mut)">${esc(m.category||'')} · ${noE?'<span style="color:var(--over)">邮箱未设置</span>':esc(m.email)}</div></div>${off?`<button class="mini ghost" onclick="reactivateMember(${m.id})">恢复启用</button>`:''}<button class="mini" onclick="openMemEdit(${m.id})">编辑</button></div>`});
+  h+='<div class="sec" style="margin-top:24px">邮件提醒管理<span class="tag">仅负责人可见</span></div><div class="atask"><div class="ttl">每日提醒重发控制<div class="meta">正常每天 08:30 自动发信，当天每人只发一次。重置后再次运行发信脚本会给仍有未办事项的同事重发当天邮件，请谨慎操作。</div></div><button type="button" class="mini danger" onclick="resetSent()">重置今日已发</button></div>';
   app.innerHTML=h;
 }
 function toggleAdminDone(){ADMIN_SHOW_DONE=!ADMIN_SHOW_DONE;render();}
 function taskBlock(t,ns,td,role,rest){const tg=taskDueTag(t,td);const rp=role?`<span class="pill p-role">${role}</span>`:'';const open=nodeOpenState(t.id,true);const ndone=ns.filter(n=>n.done).length;const all=t.nodes||[];const cnt=all.length!==ns.length?`节点 ${ndone}/${ns.length} · 全任务 ${all.filter(n=>n.done).length}/${all.length}`:`节点 ${ndone}/${ns.length}`;const body=ns.length?ns.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">该任务暂无具体节点 · 待细化分工</li>';const hint=rest&&rest.length?`<div class="resthint"><span>另有 ${rest.length} 个节点未勾选：${rest.slice(0,3).map(n=>'<b>'+esc(mName(n.member_id))+'</b>「'+esc(n.name)+'」').join('、')}${rest.length>3?' 等':''} · 全部勾选后自动归档</span>${ROLE==='boss'?`<button type="button" class="mini ghost restbtn" data-force-close="${t.id}" onclick="event.stopPropagation();forceCloseTask(${t.id})">直接完结</button>`:''}</div>`:'';return `<div class="task" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span>${lockPill(t)}${rp}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</span></div><span class="task-actions"><button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="${cnt}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},true)"><span class="foldchev">▾</span>${cnt}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${body}</ul></div>${hint}</div>`}
 function rowKey(e,id){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(id)}}
 function nodeRow(n,td,t){const tg=nodeDueTag(n,t,td);const mine=(ROLE==='boss'||n.member_id===DATA.me);
-  return `<li class="node ${n.done?'done':''} ${mine?'':'lock'}"><input type="checkbox" aria-label="完成节点：${esc(n.name)}" ${n.done?'checked':''} ${mine?'':'disabled'} onchange="toggle(${n.id},this.checked)"><span>${esc(n.name)}</span><span class="tag">${esc(mName(n.member_id))}</span>${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</li>`}
+  return `<li class="node ${n.done?'done':''} ${mine?'':'lock'}"><input type="checkbox" aria-label="完成节点：${esc(n.name)}" ${n.done?'checked':''} ${mine?'':'disabled'} onchange="toggle(${n.id},this.checked)"><span>${esc(n.name)}</span><span class="tag">${esc(mName(n.member_id))}</span>${n.done&&n.closed_via==='boss_force'?'<span class="closedvia-tag" title="由负责人「直接完结」代为置为完成，非本人勾选">代完结</span>':''}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</li>`}
 function toggle(id,done){const t=(DATA&&DATA.tasks||[]).find(x=>(x.nodes||[]).some(n=>+n.id===+id));const tid=t?t.id:null;const node=t?(t.nodes||[]).find(n=>+n.id===+id):null;
  api('/api/node/toggle',{method:'POST',body:JSON.stringify({id,done})}).then(d=>{
   if(d&&d.pending){toast(d.kind==='reopen'?'该任务已完结，重开节点需负责人确认，已提交「重开」申请，待审批后生效。':'全部节点已完成。该任务涉及其他协作人，已自动提交「完结」申请，待负责人审批后归档。');return load(true)}
@@ -687,7 +689,7 @@ function draftCard(a){
   const who=(s.owners||[]).map(mName).filter(Boolean).join('、')||esc(a.requester_name||'—');
   const coll=(s.collaborators||[]).map(mName).filter(Boolean).join('、');
   const meta=`申请人 ${esc(a.requester_name||'—')} · 主办 ${who}${coll?' · 协作 '+esc(coll):''} · 节点 ${(s.nodes||[]).length} 个${s.due_date?' · 截止 '+esc(s.due_date):''}`;
-  const acts=`<span class="task-actions">${mine?`<button class="mini ghost" type="button" onclick="withdrawAppr('${a.id}')">撤回</button>`:''}${ROLE==='boss'?` <button class="mini pri" type="button" onclick="openApprovals()">去审批</button>`:''}</span>`;
+  const acts=`<span class="task-actions">${mine?`<button class="mini ghost" type="button" onclick="withdrawAppr('${a.id}')">撤回</button>`:''}${ROLE==='boss'?` <button class="mini pri" type="button" onclick="openApprovals()">去审批</button>`:` <button class="mini ghost" type="button" onclick="openApprovals()">查看进度</button>`}</span>`;
   return `<div class="task" style="opacity:.9"><div class="taskhead"><div class="tt"><span class="name">⏳ ${esc(a.title)}</span><span><span class="pill p-today">审核中</span></span></div>${acts}</div><div style="font-size:12px;color:var(--mut);margin-top:6px">${meta}</div></div>`;
 }
 function pendingBadgeFor(t){
@@ -695,11 +697,15 @@ function pendingBadgeFor(t){
   if(!ps.length&&t&&t.closing)return '<span class="pill p-today" title="该任务已完成全部节点，完结申请待负责人审批">完结审核中</span>';
   return ps.map(a=>{const label=a.kind==='delete'?'删除':(a.kind==='reopen'?'重开':'完结');const txt=a.kind==='delete'?'删除审核中':(a.kind==='reopen'?'重开审核中':'完结审核中');return `<span class="pill p-today" title="申请人 ${esc(a.requester_name||'')} 的${label}申请，待负责人审批">${txt}</span>`}).join('');
 }
-function openApprovals(){openBox('mAppr');apprList.innerHTML='<div class="empty">加载中…</div>';api('/api/approvals').then(rows=>{apprList.innerHTML=renderApprovals(rows)}).catch(e=>{apprList.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
+function openApprovals(){openBox('mAppr');apprTitle.textContent=ROLE==='boss'?'🗂 审批 · 发布 / 删除 / 完结 / 重开':'🗂 我的申请 · 进度与结果';apprHint.textContent=ROLE==='boss'?'涉及其他同事的「发布、删除、完结、重开」申请在这里处理：批准后生效，驳回后不会执行。':'这里只显示你自己提交的申请：可以查看审批进度，被驳回时会显示驳回原因。';apprList.innerHTML='<div class="empty">加载中…</div>';
+  api('/api/approvals').then(rows=>{apprList.innerHTML=renderApprovals(rows);
+    const prev=(DATA&&DATA.appr_result_unread)||0;
+    if(prev>0&&DATA){DATA.appr_result_unread=0;refreshApprBtn();const maxRes=(rows||[]).reduce((m,a)=>Math.max(m,Date.parse(a.resolved_at)||0),0);api('/api/approvals/mark-seen',{method:'POST',body:JSON.stringify({seen_at:maxRes||Date.now()})}).catch(()=>{if(DATA){DATA.appr_result_unread=prev;refreshApprBtn()}})}
+  }).catch(e=>{apprList.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
 function renderApprovals(rows){
   const pend=(rows||[]).filter(a=>a.status==='pending'),done=(rows||[]).filter(a=>a.status!=='pending');
   let h='';
-  if(!pend.length)h+='<div class="empty">当前没有待处理申请 🎉</div>';
+  if(!pend.length)h='<div class="empty">'+(ROLE==='boss'?'当前没有待处理申请 🎉':'当前没有待审批的申请')+'</div>';
   pend.forEach(a=>{h+=apprCard(a,true)});
   if(done.length){h+='<div class="dsec" style="margin-top:18px">近期已处理</div>';done.slice(0,20).forEach(a=>{h+=apprCard(a,false)})}
   return h;
@@ -772,7 +778,7 @@ function exportCSV(){const rows=(DATA.tasks||[]).filter(matchQ).filter(matchF);
     lines.push([t.id,t.title,t.category||'',t.priority||'',stMap[t.status]||t.status,owners,t.start_date||'',t.due_date||'',t.nodes.length,dn,(t.nodes.length?Math.round(dn/t.nodes.length*100):0),(t.pinned?'是':''),(t.description||''),String(t.created_at||'').slice(0,10)].map(q).join(','));});
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='行政后勤任务_'+(DATA.today||'')+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1500);}
-function advanceStatus(id,status){api('/api/task/status',{method:'POST',body:JSON.stringify({id,status})}).then(d=>{if(d&&d.pending)alert(d.kind==='reopen'?'该任务已完结，重开需负责人审批，已提交「重开」申请，待批准后生效。':'该任务涉及其他协作人，已提交「完结」申请，待负责人董理审核批准后生效。');if(status==='done'&&!(d&&d.pending))return archiveFlow(id);return load(true)}).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message));}
+function advanceStatus(id,status){api('/api/task/status',{method:'POST',body:JSON.stringify({id,status})}).then(d=>{if(d&&d.pending)toast(d.kind==='reopen'?'该任务已完结，重开需负责人审批，已提交「重开」申请，待批准后生效。':'该任务涉及其他协作人，已提交「完结」申请，待负责人董理审核批准后生效。');if(status==='done'&&!(d&&d.pending))return archiveFlow(id);return load(true)}).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message));}
 let PRIORITY_BUSY=false;
 function setPriority(id,p){if(PRIORITY_BUSY)return;const t=DATA.tasks.find(x=>x.id===id);if(!t||(t.priority||'中')===p)return;PRIORITY_BUSY=true;api('/api/task/priority',{method:'POST',body:JSON.stringify({id,priority:p})}).then(()=>load(true)).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message||'调整失败')).finally(()=>{PRIORITY_BUSY=false});}
 function stopTaskLock(){if(TASK_LOCK_TIMER){clearInterval(TASK_LOCK_TIMER);TASK_LOCK_TIMER=null;}TASK_LOCK=null;TASK_LOCK_EXPIRES_AT=0;TASK_LOCK_HEARTBEATING=false;TASK_LOCK_LAST_HEARTBEAT=0;}
@@ -795,6 +801,8 @@ function cmtBadgeInner(t){const u=UNREAD_CMT&&UNREAD_CMT[t.id];const n=t.comment
   if(u&&u.count>0)return `<span class="cmtbadge unread" data-unread-badge="${t.id}" title="最新：${esc(u.last_author||'同事')}（点击查看未读沟通）" onclick="event.stopPropagation();openDetail(${t.id},true)"><i class="urdot" aria-hidden="true"></i>未读 ${u.count}</span>`;
   return n>0?`<span class="cmtbadge">${n} 条沟通</span>`:''}
 let CMT_TASK=null,CMT_FRESH_SINCE=null;
+// 会话内记录每个任务首次打开时的新评论分界时间：关闭详情再打开仍保留「新」标记，刷新/登出才按已读处理
+const SESSION_FRESH={};
 function fmtTime(s){try{const d=new Date(s);return d.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}catch{return String(s||'').slice(0,16).replace('T',' ');}}
 function unreadTotal(){return Object.keys(UNREAD_CMT||{}).reduce((s,k)=>s+((UNREAD_CMT[k]&&UNREAD_CMT[k].count)||0),0)}
 function refreshUnreadUI(){
@@ -809,6 +817,7 @@ function openUnreadCmt(){openBox('mUnread');renderUnreadList()}
 function renderUnreadList(){
   const box=document.getElementById('unreadList');if(!box)return;
   const entries=Object.keys(UNREAD_CMT||{}).map(k=>[+k,UNREAD_CMT[k]]).filter(([,u])=>u&&u.count>0);
+  const ab=document.getElementById('btnCmtAllRead');if(ab)ab.style.display=entries.length?'inline-block':'none';
   if(!entries.length){box.innerHTML='<div class="empty">没有未读沟通，都已看完</div>';return}
   const byId={};if(DATA&&DATA.tasks)DATA.tasks.forEach(t=>{byId[t.id]=t});
   entries.sort((a,b)=>String(b[1].last_at||'').localeCompare(String(a[1].last_at||'')));
@@ -821,7 +830,7 @@ function pollUnread(){
     // 有标记已读请求尚在写库途中时不覆盖本地 UNREAD_CMT，避免红点被旧快照短暂打回（闪烁回跳）
     if(CMT_READ_INFLIGHT>0)return;
     UNREAD_CMT=(d&&d.unread)||{};const totals=(d&&d.totals)||{};
-    if(DATA&&DATA.tasks)DATA.tasks.forEach(t=>{if(totals[t.id]!==undefined)t.comment_count=totals[t.id]});
+    if(DATA&&DATA.tasks){DATA.tasks.forEach(t=>{if(totals[t.id]!==undefined)t.comment_count=totals[t.id]});DATA.appr_result_unread=d.appr_result_unread||0;refreshApprBtn()}
     refreshUnreadUI();
     if(typeof MODAL_OPEN!=='undefined'&&MODAL_OPEN==='mDetail'&&CMT_TASK&&document.getElementById('cmtList'))loadComments(CMT_TASK);
   }).catch(()=>{});
@@ -835,16 +844,24 @@ function loadComments(id,freshSince){CMT_TASK=id;if(freshSince!==undefined)CMT_F
     else el.innerHTML=rows.map(c=>{const isNew=fs!==null&&fs!==undefined&&c.member_id!==DATA.me&&(Date.parse(c.created_at)||0)>fs;return `<div class="cmt${isNew?' new':''}"><div class="cmt-h"><b>${esc(c.author||'匿名')}</b>${isNew?'<span class="cmt-newtag">新</span>':''}<span>${fmtTime(c.created_at)}</span>${(ROLE==='boss'||c.member_id===DATA.me)?`<button class="cmt-del" onclick="delComment(${c.id})">删除</button>`:''}</div><div class="cmt-b">${esc(c.body).replace(/\n/g,'<br>')}</div></div>`}).join('');
     const maxCreated=rows.reduce((m,c)=>Math.max(m,Date.parse(c.created_at)||0),0);const t=(DATA&&DATA.tasks||[]).find(x=>x.id===id);if(t)t.comment_count=rows.length;
     markTaskCommentsRead(id,maxCreated);}).catch(()=>{const el=document.getElementById('cmtList');if(el)el.innerHTML='<div class="ddesc-empty">加载失败，稍后重试</div>'});}
+function markAllUnreadRead(){
+  const btn=document.getElementById('btnCmtAllRead');if(btn)btn.disabled=true;
+  const items=Object.keys(UNREAD_CMT||{}).map(k=>{const u=UNREAD_CMT[k];return u&&u.count?{task_id:+k,seen_at:Date.parse(u.last_at)||Date.now()}:null}).filter(Boolean);
+  const prev=UNREAD_CMT;UNREAD_CMT={};refreshUnreadUI();CMT_READ_INFLIGHT++;
+  api('/api/comment/read-all',{method:'POST',body:JSON.stringify({items})}).then(()=>{toast('已全部标为已读')}).catch(()=>{UNREAD_CMT=prev;refreshUnreadUI()}).finally(()=>{CMT_READ_INFLIGHT=Math.max(0,CMT_READ_INFLIGHT-1);if(btn)btn.disabled=false;if(MODAL_OPEN==='mUnread')renderUnreadList()});
+}
 function addComment(id){if(CMT_SUBMITTING)return;const inp=document.getElementById('cmtInput');if(!inp)return;const v=(inp.value||'').trim();if(!v)return;
   const payload=JSON.stringify({task_id:id,body:v});if(CMT_SUBMIT_BODY!==payload){CMT_SUBMIT_BODY=payload;CMT_SUBMIT_KEY=newKey();}
   const key=CMT_SUBMIT_KEY;CMT_SUBMITTING=true;const btn=document.getElementById('cmtSend');if(btn){btn.disabled=true;btn.textContent='发送中…';}
-  api('/api/comment',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(()=>{if(CMT_TASK===id){inp.value='';CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';loadComments(id,0);}}).catch(e=>alert(e.message)).finally(()=>{if(CMT_TASK===id){CMT_SUBMITTING=false;const b=document.getElementById('cmtSend');if(b){b.disabled=false;b.textContent='发送';}}});}
+  api('/api/comment',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(()=>{if(CMT_TASK===id){inp.value='';CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';SESSION_FRESH[id]=null;loadComments(id,null);}}).catch(e=>alert(e.message)).finally(()=>{if(CMT_TASK===id){CMT_SUBMITTING=false;const b=document.getElementById('cmtSend');if(b){b.disabled=false;b.textContent='发送';}}});}
 function delComment(id){if(!confirm('删除这条沟通记录？'))return;api('/api/comment/delete',{method:'POST',body:JSON.stringify({id})}).then(()=>loadComments(CMT_TASK)).catch(e=>alert(e.message));}
 function loadActivity(id){api('/api/activity?task_id='+id).then(rows=>{const el=document.getElementById('actList');if(!el)return;
   if(!rows.length){el.innerHTML='<div class="ddesc-empty">暂无动态</div>';return;}
   el.innerHTML=rows.map(a=>`<div class="act"><span class="act-dot"></span><div class="act-b"><b>${esc(a.actor||'系统')}</b> ${esc(a.action)}<span class="act-t">${fmtTime(a.created_at)}</span></div></div>`).join('');}).catch(()=>{const el=document.getElementById('actList');if(el)el.innerHTML='<div class="ddesc-empty">—</div>';});}
 function openDetail(id,fromUnread){const t=DATA.tasks.find(x=>x.id===id);if(!t)return;
-  const uInfo=UNREAD_CMT[id];const freshSince=uInfo?(uInfo.since||0):null;
+  const uInfo=UNREAD_CMT[id];const curFresh=uInfo?(uInfo.since||0):null;
+  if(SESSION_FRESH[id]==null){if(curFresh!==null)SESSION_FRESH[id]=curFresh}else if(curFresh!==null&&curFresh<SESSION_FRESH[id]){SESSION_FRESH[id]=curFresh}
+  const freshSince=SESSION_FRESH[id]===undefined?null:SESSION_FRESH[id];
   if(CMT_TASK!==id){CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';CMT_SUBMITTING=false;}
   const stMap={todo:'待开始',doing:'进行中',review:'待验收',done:'已完成'};
   const tg=taskDueTag(t,DATA.today);const owners=(t.owners||[]).map(mName).filter(Boolean);const collab=(t.collaborators||[]).map(mName).filter(Boolean);
@@ -954,9 +971,9 @@ function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();i
 function delTask(id,btn){if(!confirm(ROLE==='boss'?'确定删除该任务及其所有节点？此操作不可撤销。':'确定删除该任务及其所有节点？若任务涉及其他同事，将转为提交删除申请，负责人批准后生效。'))return;if(btn)btn.disabled=true;api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(d=>{if(d&&d.pending)alert('该任务涉及其他协作人，已提交删除申请，待负责人董理审核批准后生效。');return load()}).catch(e=>{if(btn)btn.disabled=false;alert(e.message)})}
 
 let remCache=[];
-function openReminders(){openBox('mRem');rlist.innerHTML='<div class="empty">计算中…</div>';remActions.style.display='none';api('/api/reminders/preview').then(d=>{remCache=d.items||[];if(!remCache.length){rlist.innerHTML='<div class="empty">今天没有需要提醒的事项 🎉</div>';return}rlist.innerHTML=remCache.map(i=>`<div class="rmt"><h4>${esc(i.name)} <span class="tag">${i.email?esc(i.email):'未填邮箱'}</span>${i.wechat_notify?'<span class="tag">+微信</span>':''}</h4><pre>${esc(i.content)}</pre></div>`).join('');remActions.style.display=ROLE==='boss'?'flex':'none'}).catch(e=>{rlist.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
+function openReminders(){openBox('mRem');remHint.textContent=ROLE==='boss'?'你是负责人：这里按人预览全员每天 08:30 将收到的邮件内容（含临期/逾期节点、未读沟通和超 24 小时待审申请），一人一天一封。':'这里是你本人今天需要跟进的事项（临期/逾期节点与未读沟通），与每天 08:30 发到你邮箱的提醒内容一致。';rlist.innerHTML='<div class="empty">计算中…</div>';remActions.style.display='none';api('/api/reminders/preview').then(d=>{remCache=d.items||[];if(!remCache.length){rlist.innerHTML='<div class="empty">今天没有需要提醒的事项 🎉</div>';return}rlist.innerHTML=remCache.map(i=>`<div class="rmt"><h4>${esc(i.name)} <span class="tag">${i.email?esc(i.email):'未填邮箱'}</span>${i.wechat_notify?'<span class="tag">+微信</span>':''}</h4><pre>${esc(i.content)}</pre></div>`).join('');remActions.style.display=ROLE==='boss'?'flex':'none'}).catch(e=>{rlist.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
 function copyReminders(){const txt=remCache.map(i=>`【${i.name} ${i.email||'无邮箱'}】\n${i.content}`).join('\n\n');navigator.clipboard.writeText(txt).then(()=>alert('催办清单已复制到剪贴板')).catch(()=>{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();alert('已复制')})}
-function resetSent(){if(!confirm('重置今天的“已发送”记录？下一次发信脚本运行时，会对今天所有未完成的人重新发送提醒。'))return;api('/api/confirm/reset',{method:'POST',body:'{}'}).then(()=>alert('已重置。可立即手动运行 send_daily.py 触发补发，或等待下一次计划任务。')).catch(e=>alert(e.message))}
+function resetSent(){if(!confirm('确定重置今天的“已发送”记录吗？\n\n重置后，只要今天再次运行发信脚本，所有仍有未完成事项的同事（包括今天早上已经收到过的人）都会重新收到一封工作提醒邮件。'))return;api('/api/confirm/reset',{method:'POST',body:'{}'}).then(()=>toast('已重置今日发送记录（需手动运行脚本才会重发）')).catch(e=>alert(e.message))}
 l_name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();l_code.focus()}});
 l_code.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();doLogin()}});
 ['input','change','keydown','click'].forEach(ev=>document.getElementById('mTask').addEventListener(ev,e=>noteTaskActivity(e),true));

@@ -442,14 +442,19 @@ async function main() {
       const p0 = await api('GET', '/api/pending', { token: ctx.boss });
       eq(p0.status, 200, '负责人待发送');
       eq(p0.data.today, TODAY, '今天日期（北京时间）');
-      eq(p0.data.items.map(i => i.member_id), [2], '待发送排除 lisi@example.com');
-      const c = await api('POST', '/api/confirm', { token: ctx.boss, body: { member_id: 2, channel: 'email' } });
-      eq(c.status, 200, '负责人确认已发');
+      // 张三(id 2)因今天截止节点入列；董理(id 1)因任务二有李四的新未读评论入列；李四(@example.com)被排除
+      eq(p0.data.items.map(i => i.member_id), [1, 2], '待发送含节点临期与未读沟通成员、排除 lisi@example.com');
+      const bossIt = p0.data.items.find(i => i.member_id === 1);
+      ok(bossIt.entries.some(e => e.type === 'comment' && e.count >= 1), '负责人条目含未读沟通提醒项');
+      for (const mid of [1, 2]) {
+        const c = await api('POST', '/api/confirm', { token: ctx.boss, body: { member_id: mid, channel: 'email' } });
+        eq(c.status, 200, '负责人确认已发 ' + mid);
+      }
       eq((await api('GET', '/api/pending', { token: ctx.boss })).data.items.length, 0, '确认后待发送为空');
       const reset = await api('POST', '/api/confirm/reset', { token: ctx.boss });
       eq(reset.status, 200, '重置今日确认');
-      eq((await api('GET', '/api/pending', { token: ctx.boss })).data.items.map(i => i.member_id), [2], '重置后恢复待发送');
-      return '张三/李四各自隔离；@example.com 被过滤；确认 → 清空 → 重置恢复';
+      eq((await api('GET', '/api/pending', { token: ctx.boss })).data.items.map(i => i.member_id), [1, 2], '重置后恢复待发送');
+      return '张三/李四各自隔离；未读沟通并入待发送；@example.com 被过滤；确认 → 清空 → 重置恢复';
     });
 
     await test('SRV-09', '成员发起：仅涉本人直接发布；涉他人转审批不落库；管理/编辑/置顶仍 403', async () => {
@@ -1095,6 +1100,124 @@ async function main() {
       // 删除评论后未读数按现存评论重算（不留幽灵计数）
       await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: t1, seen_at: 1 } }); // 不回退（被单调保护）
       return '401/400/403/404 校验通过；参与人可见/作者豁免/换端持久化；旧游标不误标与单调性；并发 CAS 收敛单行';
+    });
+
+    await test('SRV-29', '未读沟通并入每日提醒 + 超24小时多类型审批提醒 + 已读后不再进提醒', async () => {
+      // 无截止日期任务（单靠节点不会触发任何提醒），李四作为协作人留言
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '李四留话任务', owners: [2], collaborators: [3], due_date: null, nodes: [{ name: '无期限事项A', member_id: 2 }, { name: '李四节点', member_id: 3 }] } });
+      const nid = add.data.task_id;
+      await api('POST', '/api/comment', { token: ctx.li, body: { task_id: nid, body: '请看一下现场尺寸' } });
+      const pv = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      const zItem = pv.data.items.find(i => i.member_id === 2);
+      ok(zItem && zItem.entries.some(e => e.type === 'comment' && e.count === 1 && e.task === '李四留话任务' && e.author === '李四'), '无临期节点但有未读沟通→进入张三提醒');
+      ok(zItem.content.includes('1 条新意见') && zItem.content.includes('李四'), '文本正文含未读沟通说明');
+      // 张三标记已读后，未读沟通不再出现在提醒预览（次日不再提醒）
+      await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: nid, seen_at: Date.now() + 5000 } });
+      const pv2 = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      eq(((pv2.data.items.find(i => i.member_id === 2) || {}).entries || []).filter(e => e.type === 'comment' && e.task === '李四留话任务').length, 0, '已读后不再进提醒');
+
+      // 超 24h 发布/删除/完结/重开四类申请进入负责人提醒（构造 settings 审批记录聚焦提醒分支，SRV-21/25 已测真实创建流）
+      const kinds = ['complete', 'publish', 'delete', 'reopen'];
+      for (const k of kinds) {
+        const id = 'TEST_' + k;
+        db.settings.push({ key: 'approval:' + id, value: JSON.stringify({ id, kind: k, task_id: nid, title: '超时审批_' + k, requester_id: 2, requester_name: '张三', status: 'pending', created_at: new Date(Date.now() - 25 * 3600 * 1000).toISOString() }) });
+      }
+      const bp = await api('GET', '/api/reminders/preview', { token: ctx.boss });
+      const bEntries = (bp.data.items.find(i => i.member_id === 1) || { entries: [] }).entries.filter(e => e.type === 'approval');
+      eq(bEntries.map(e => e.kind).sort(), kinds.slice().sort(), '四类超时申请全部进入负责人提醒');
+      ok(bp.data.items.find(i => i.member_id === 1).content.includes('发布申请待审批已超过 24 小时'), '正文按类型区分审批名称');
+      const zp = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      eq(zp.data.items.some(i => i.entries.some(e => e.type === 'approval')), false, '普通成员不收审批提醒');
+      db.settings = db.settings.filter(r => !String(r.key).startsWith('approval:TEST_'));
+      await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: nid } });
+      return '未读沟通触发提醒且已读后消失；四类超24h审批入负责人提醒且按类型标名；成员不收审批提醒';
+    });
+
+    await test('SRV-30', '审批结果红点游标：成员可见我的申请、历史不炸屏、新结果点亮、标已读消除与换端持久', async () => {
+      // 成员未登录调 mark-seen 401、缺参数 400
+      eq((await api('POST', '/api/approvals/mark-seen', { body: { seen_at: Date.now() } })).status, 401, '未登录 401');
+      eq((await api('POST', '/api/approvals/mark-seen', { token: ctx.zhang, body: {} })).status, 400, '缺 seen_at 400');
+      // 用一个全新成员验证基线：首次 bootstrap 之前就有 1 小时前已处理的审批记录，首次打开不应点亮历史红点
+      const nm = await api('POST', '/api/member/add', { token: ctx.boss, body: { name: '审批红点新成员', code: 'nmx12345' } });
+      const newId = nm.data.id;
+      db.settings.push({ key: 'approval:HIST_NEW_1', value: JSON.stringify({ id: 'HIST_NEW_1', kind: 'publish', title: '上线前旧申请', requester_id: newId, requester_name: '审批红点新成员', status: 'approved', created_at: new Date(Date.now() - 7200_000).toISOString(), resolved_at: new Date(Date.now() - 3600_000).toISOString(), resolved_by: '董理' }) });
+      const ntok = (await api('POST', '/api/login', { body: { name: '审批红点新成员', code: 'nmx12345' } })).data.token;
+      const b0 = await api('GET', '/api/bootstrap', { token: ntok });
+      eq(b0.data.appr_result_unread, 0, '首次启用无历史红点轰炸（基线落库）');
+      // 新成员提交一个涉他人（含张三/李四）的发布申请
+      const req1 = await api('POST', '/api/task/add', { token: ntok, body: { title: '张三申请审批红点验证', owners: [newId], collaborators: [3], nodes: [{ name: '申请节点', member_id: 3 }] } });
+      eq(req1.status, 200, '申请提交成功');
+      ok(req1.data.pending || req1.data.approval_id, '涉他人发布转待审批');
+      // 负责人审批列表能看到；成员 /api/approvals 只含自己的申请
+      const memList = await api('GET', '/api/approvals', { token: ntok });
+      ok(memList.data.length >= 1 && memList.data.every(a => +a.requester_id === newId), '成员审批列表只含本人申请');
+      const target = memList.data.find(a => a.title === '张三申请审批红点验证');
+      ok(target, '找到该申请记录');
+      // 负责人驳回并写原因 → 张三出现新结果红点
+      await sleep(15);
+      eq((await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: target.id, action: 'reject', note: '预算不足请先压缩报价' } })).status, 200, '负责人驳回');
+      const b1 = await api('GET', '/api/bootstrap', { token: ntok });
+      eq(b1.data.appr_result_unread, 1, '驳回后申请人出现 1 条结果未读');
+      const un1 = await api('GET', '/api/comments/unread', { token: ntok });
+      eq(un1.data.appr_result_unread, 1, '轮询接口同步 appr_result_unread');
+      const after = await api('GET', '/api/approvals', { token: ntok });
+      const rej = after.data.find(a => a.id === target.id);
+      ok(rej && rej.status === 'rejected' && rej.note === '预算不足请先压缩报价' && !!rej.resolved_at, '成员能查到驳回状态/原因/时间');
+      // 标已读后红点消除
+      const maxRes = Date.parse(rej.resolved_at);
+      eq((await api('POST', '/api/approvals/mark-seen', { token: ntok, body: { seen_at: maxRes } })).status, 200, '标已读成功');
+      eq((await api('GET', '/api/bootstrap', { token: ntok })).data.appr_result_unread, 0, '标已读后红点消除');
+      // 旧游标迟到上报不能回退（单调性）
+      await api('POST', '/api/approvals/mark-seen', { token: ntok, body: { seen_at: maxRes - 60000 } });
+      await sleep(15);
+      const req2 = await api('POST', '/api/task/add', { token: ntok, body: { title: '张三申请第二条', owners: [newId], collaborators: [3], nodes: [{ name: '申请节点2', member_id: 3 }] } });
+      ok(req2.data.pending || req2.data.approval_id, '第二条申请进入审批');
+      const list2 = await api('GET', '/api/approvals', { token: ntok });
+      const t2 = list2.data.find(a => a.title === '张三申请第二条');
+      await api('POST', '/api/approval/resolve', { token: ctx.boss, body: { id: t2.id, action: 'approve' } });
+      eq((await api('GET', '/api/bootstrap', { token: ntok })).data.appr_result_unread, 1, '旧游标未回退、批准新结果正常点亮');
+      return '成员审批列表隔离；驳回原因可查；新结果点亮红点；标已读消除与单调性成立';
+    });
+
+    await test('SRV-31', '代完结 closed_via 标记与清除、批量已读接口权限过滤与竞态保护', async () => {
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '代完结标记测试', owners: [2], collaborators: [3], nodes: [{ name: '甲的节点', member_id: 2 }, { name: '乙的节点', member_id: 3 }] } });
+      const nid = add.data.task_id;
+      const nds = db.nodes.filter(n => n.task_id === nid);
+      const nA = nds.find(n => n.member_id === 2), nB = nds.find(n => n.member_id === 3);
+      await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: nA.id, done: true } });
+      eq(db.nodes.find(n => n.id === nA.id).closed_via || null, null, '本人勾选节点无代完结标记');
+      await api('POST', '/api/task/forceClose', { token: ctx.boss, body: { id: nid } });
+      eq(db.nodes.find(n => n.id === nA.id).closed_via || null, null, '原本已勾节点未被改成代完结');
+      eq(db.nodes.find(n => n.id === nB.id).closed_via, 'boss_force', 'forceClose 剩余节点写入 boss_force 标记');
+      // 负责人手动重开再勾回 → closed_via 清为 null
+      await api('POST', '/api/node/toggle', { token: ctx.boss, body: { id: nB.id, done: false } });
+      eq(db.nodes.find(n => n.id === nB.id).closed_via || null, null, '手动重开清除代完结标记');
+      await api('POST', '/api/node/toggle', { token: ctx.boss, body: { id: nB.id, done: true } });
+      eq(db.nodes.find(n => n.id === nB.id).closed_via || null, null, '重勾节点为普通完成无代完结标记');
+
+      // 批量已读：构造两个有他人评论的任务（T2 无权可见）→ 只标有权任务，越权项被静默忽略
+      const mk = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '批量已读A', owners: [2], collaborators: [3], nodes: [{ name: 'A1', member_id: 2 }] } });
+      const tA = mk.data.task_id;
+      const mk2 = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '批量已读B_李四私有', owners: [3], nodes: [{ name: 'B1', member_id: 3 }] } });
+      const tB = mk2.data.task_id;
+      await api('POST', '/api/comment', { token: ctx.li, body: { task_id: tA, body: 'A意见' } });
+      await api('POST', '/api/comment', { token: ctx.li, body: { task_id: tB, body: 'B意见' } });
+      let bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      ok(bz.data.unread_comments[tA] && bz.data.unread_comments[tA].count >= 1, '张三起初有 tA 未读');
+      eq(bz.data.unread_comments[tB], undefined, 'tB 本来对张三不可见');
+      // 张三尝试批量已读含 tB 的非法 seen_at 校验 + 超量 101 项返回 400
+      eq((await api('POST', '/api/comment/read-all', { token: ctx.zhang, body: { items: 'x' } })).status, 400, '非数组 400');
+      eq((await api('POST', '/api/comment/read-all', { token: ctx.zhang, body: { items: new Array(101).fill({ task_id: tA, seen_at: Date.now() }) } })).status, 400, '超 100 项 400');
+      eq((await api('POST', '/api/comment/read-all', { body: { items: [] } })).status, 401, '未登录 401');
+      const br = await api('POST', '/api/comment/read-all', { token: ctx.zhang, body: { items: [{ task_id: tA, seen_at: Date.now() + 5000 }, { task_id: tB, seen_at: Date.now() + 5000 }] } });
+      eq(br.status, 200, '批量已读 200');
+      eq(br.data.updated, 1, '只处理 1 个可见任务');
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.unread_comments[tA], undefined, '批量已读后 tA 红点消除');
+      // 张三对 tB 的游标没被越权写入（检查张三自己的 cmt_read:2 不含 tB 键；李四自己的游标因发过言自然会推进）
+      const zCur = db.settings.find(r => r.key === 'cmt_read:2');
+      eq(zCur && JSON.parse(zCur.value)[String(tB)], undefined, '越权项未写入本人游标');
+      return '代完结标记写入/保留/清除正确；批量已读权限过滤、参数校验、401 通过';
     });
 
     await test('SRV-26', '登出吊销持久化：token_revoke 写入 settings；重启后的新进程仍拒绝旧令牌（P2-4）', async () => {
