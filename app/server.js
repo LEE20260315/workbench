@@ -798,6 +798,15 @@ function baseHeaders(extra = {}) {
   }, extra);
 }
 const STATIC_FILES = new Map([['/', 'index.html'], ['/index.html', 'index.html']]);
+// 品牌胶囊的本机运行时配置（不入库）：存在时由服务端按需提供，缺失时保持平台默认胶囊。
+function serveCapsuleConfig(res) {
+  const fp = path.join(__dirname, 'capsule-config.json');
+  fs.readFile(fp, (e, buf) => {
+    if (e) return json(res, 200, {});
+    try { return json(res, 200, JSON.parse(buf.toString('utf8'))); }
+    catch { return json(res, 200, {}); }
+  });
+}
 function serveStatic(res, urlPath) {
   const file = STATIC_FILES.get(urlPath);
   if (!file) { res.writeHead(404, baseHeaders({ 'Content-Type': 'text/plain; charset=utf-8' })); return res.end('not found'); }
@@ -834,6 +843,7 @@ function idemTtl(req) { return req.headers['idempotency-key'] ? 10 * 60 * 1000 :
 const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/capsule-config.json') return serveCapsuleConfig(res);
     if (!u.pathname.startsWith('/api/')) return serveStatic(res, u.pathname);
     if (!SB_URL || !SB_KEY) return json(res, 503, { error: '数据库运行时配置尚未就绪' });
     const p = u.pathname;

@@ -1389,22 +1389,37 @@ try{document.getElementById('ver').textContent=APP_VERSION}catch(e){}
 try{if(localStorage.getItem('wb_rail_collapsed')==='1')document.body.classList.add('rail-collapsed')}catch(e){}
 if(TOKEN){enterApp()}else{needLogin()}
 /* V1.11-CAPSULE-BEGIN */
-// 右下角平台胶囊：换用用户提供的「新中轴办公」图标与略缩字号文案，
-// 点击/键盘激活跳转到新中轴办公系统；胶囊白底圆角、阴影、悬浮展开提示沿用平台原样。
+// 右下角平台胶囊：品牌图标、文案与跳转地址均由本机运行时配置 /capsule-config.json 提供，
+// 公仓源码不含内部地址与品牌素材；胶囊白底/暗底圆角与悬浮展开提示沿用平台原样。
 (function(){
-  var TARGET_URL='https://gdgzxz.pmsroad.com/xzz-hms-pro/#/Hms/Home';
-  var ICON_URL='data:image/png;base64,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';
+  var CFG=null;
+  function isDarkBrand(){
+    var brand=document.querySelector('#mulepage-footer .mulepage-footer-brand');
+    if(brand){
+      try{
+        var m=getComputedStyle(brand).backgroundColor.match(/[\d.]+/g);
+        if(m&&m.length>=3){
+          var b=(+m[0]*299+ +m[1]*587+ +m[2]*114)/1000;
+          return b<128;
+        }
+      }catch(e){}
+    }
+    return !!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
   function paintCapsule(){
+    if(!CFG||!CFG.iconUrl||!CFG.targetUrl||!CFG.label)return false;
+    if(!/^(data:image\/|\/|https:\/\/)/.test(CFG.iconUrl))return false;
     var foot=document.getElementById('mulepage-footer');
     if(!foot)return false;
     var link=document.getElementById('mulepage-footer-link');
-    if(link)link.setAttribute('aria-label','打开新中轴办公');
+    if(link)link.setAttribute('aria-label',CFG.ariaLabel||CFG.label);
     if(link&&!link.dataset.xzBound){
       link.dataset.xzBound='1';
       var go=function(e){
         e.preventDefault();
         e.stopImmediatePropagation();
-        window.open(TARGET_URL,'_blank','noopener');
+        window.open(CFG.targetUrl,'_blank','noopener');
       };
       link.addEventListener('click',go,true);
       link.addEventListener('keydown',function(e){
@@ -1425,8 +1440,11 @@ if(TOKEN){enterApp()}else{needLogin()}
         +'.xz-txt{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",sans-serif;'
         +'font-size:12px;font-weight:600;line-height:20px;color:rgba(0,0,0,.64);white-space:nowrap;letter-spacing:0}'
         +'@media (hover:hover) and (pointer:fine){.xz-txt{color:rgba(0,0,0,.48);font-weight:500;-webkit-font-smoothing:antialiased}}'
-        +'</style><img class="xz-ico" alt="" src="'+ICON_URL+'"><span class="xz-txt">新中轴办公</span>';
+        +'.xz-txt.xz-on-dark{color:rgba(255,255,255,.76);font-weight:500;-webkit-font-smoothing:antialiased}'
+        +'</style><img class="xz-ico" alt="" src="'+esc(CFG.iconUrl)+'"><span class="xz-txt">'+esc(CFG.label)+'</span>';
     }
+    var txt=sr.querySelector('.xz-txt');
+    if(txt)txt.classList.toggle('xz-on-dark',isDarkBrand());
     return true;
   }
   var applied=false;
@@ -1435,8 +1453,13 @@ if(TOKEN){enterApp()}else{needLogin()}
     if(paintCapsule()){applied=true;return}
     if(!applied&&retry++<80)setTimeout(apply,150);
   }
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',apply);
-  else apply();
+  function boot(){
+    fetch('/capsule-config.json',{cache:'no-store'}).then(function(r){return r.ok?r.json():{}}).then(function(c){
+      CFG=c||{};apply();
+    }).catch(function(){});
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);
+  else boot();
   window.addEventListener('load',apply);
   setTimeout(apply,1200);
   setTimeout(apply,3000);

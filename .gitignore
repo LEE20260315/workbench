@@ -1,5 +1,7 @@
 # 含真实口令/SMTP授权码，绝不入库
 sender/reminder_config.json
+# 右下角品牌胶囊的本机运行时配置（含内部地址与品牌图标），绝不入库
+app/capsule-config.json
 # 发信器的本机运行状态（含成员邮箱/发送幂等记录，不入库）
 sender/send_state.json
 sender/send_state.json.tmp
