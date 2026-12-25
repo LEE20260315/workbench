@@ -425,7 +425,8 @@ async function persistDraft(actor, d, actionLabel) {
   d.owners.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: true }));
   d.collaborators.forEach(m => tm.push({ task_id: task.id, member_id: m, is_owner: false }));
   if (tm.length) await post('task_members', tm, { prefer: 'resolution=merge-duplicates' });
-  const nodes = d.nodes.map(n => ({ task_id: task.id, name: n.name, member_id: n.member_id, due_date: n.due_date, done: false }));
+  const nowIso = new Date().toISOString();
+  const nodes = d.nodes.map(n => ({ task_id: task.id, name: n.name, member_id: n.member_id, due_date: n.due_date, done: false, assigned_at: nowIso, assigned_by: +actor.m || null }));
   if (nodes.length) await post('nodes', nodes);
   await logActivity(task.id, +actor.m, actor.n, actionLabel || ('发起任务：' + d.title));
   return task.id;
@@ -473,15 +474,18 @@ async function assemble() {
     progress: progressOf(byTask[t.id] || []),
     comment_count: cc[t.id] || 0,
   }));
-  const cmtCursors = {};
+  const cmtCursors = {}, assignCursors = {};
   for (const r of lockRows) {
     const k = String(r.key || '');
     if (k.startsWith(CMT_READ_PREFIX)) {
       const mid = +k.slice(CMT_READ_PREFIX.length);
       if (mid > 0) cmtCursors[mid] = parseCmtCursorMap(r.value);
+    } else if (k.startsWith(ASSIGN_SEEN_PREFIX)) {
+      const mid = +k.slice(ASSIGN_SEEN_PREFIX.length);
+      if (mid > 0) assignCursors[mid] = Number(r.value) || 0;
     }
   }
-  return { members, tasks: full, cmtMeta: cmts, cmtCursors };
+  return { members, tasks: full, cmtMeta: cmts, cmtCursors, assignCursors };
 }
 function filterFor(mine, v) {
   // 负责人看全部; 成员只看自己参与的(负责 或 有我的节点 或 我是协作人)
@@ -596,8 +600,8 @@ async function ensureApprSeenBaseline(memberId) {
   try { await post('settings', [{ key: apprSeenKey(memberId), value: String(ts) }]); } catch (e) { /* 并发已建 */ }
   return ts;
 }
-async function advanceApprSeenCursor(memberId, seenAtMs) {
-  const key = apprSeenKey(memberId);
+// 通用单值时间戳游标（value 为 ms 字符串）：单调递增、封顶到服务器当前时间、CAS 重试 5 次
+async function advanceNumericSettingCursor(key, seenAtMs) {
   const cand = Math.min(Math.max(1, Math.floor(Number(seenAtMs) || 0)), Date.now());
   for (let i = 0; i < 5; i++) {
     const rows = await getRows('settings', `key=eq.${encodeURIComponent(key)}&select=value`);
@@ -615,6 +619,47 @@ async function advanceApprSeenCursor(memberId, seenAtMs) {
     }
   }
   return { ok: false };
+}
+async function advanceApprSeenCursor(memberId, seenAtMs) {
+  return advanceNumericSettingCursor(apprSeenKey(memberId), seenAtMs);
+}
+
+// ---- 新分派/改派节点提醒：assigned_at / assigned_by 记录最后一次「分派给谁」的时间与操作人 ----
+// 规则：派给本人、未完成、且晚于本人游标；本人自己分派给自己的不亮红点（与评论作者豁免一致）。
+// 首次 bootstrap 以当前时间落基线（ensureAssignBaseline），历史存量节点不会一次性全亮。
+const ASSIGN_SEEN_PREFIX = 'node_assign:';
+const assignSeenKey = (mid) => ASSIGN_SEEN_PREFIX + (+mid);
+async function readAssignSeenState(memberId) {
+  const rows = await getRows('settings', `key=eq.${encodeURIComponent(assignSeenKey(memberId))}&select=value`);
+  return { exists: !!rows[0], ts: rows[0] ? (Number(rows[0].value) || 0) : 0 };
+}
+async function ensureAssignBaseline(memberId) {
+  const st = await readAssignSeenState(memberId);
+  if (st.exists) return st.ts;
+  const ts = Date.now();
+  try { await post('settings', [{ key: assignSeenKey(memberId), value: String(ts) }]); } catch (e) { /* 并发已建 */ }
+  return ts;
+}
+async function advanceAssignCursor(memberId, seenAtMs) {
+  return advanceNumericSettingCursor(assignSeenKey(memberId), seenAtMs);
+}
+// 纯函数：在已鉴权可见的任务集合中筛出指定成员「尚未知悉的新分派/改派未完成节点」
+function computeAssignUnseen(tasks, memberId, cursorTs) {
+  const unread = {}, nodesByTask = {};
+  for (const t of (tasks || [])) {
+    for (const n of (t.nodes || [])) {
+      if (!n || n.done) continue;
+      if (+n.member_id !== +memberId) continue;
+      if (n.assigned_by != null && +n.assigned_by === +memberId) continue;
+      const ts = n.assigned_at ? (Date.parse(n.assigned_at) || 0) : 0;
+      if (ts <= cursorTs) continue;
+      if (!unread[t.id]) unread[t.id] = { count: 0, last_at: n.assigned_at, since: cursorTs };
+      unread[t.id].count++;
+      if (ts >= (Date.parse(unread[t.id].last_at) || 0)) unread[t.id].last_at = n.assigned_at;
+      (nodesByTask[t.id] = nodesByTask[t.id] || []).push(n);
+    }
+  }
+  return { unread, nodesByTask };
 }
 // 任务级授权: 先确认任务存在, 再检查负责人或参与关系(负责/协作/节点成员)。
 async function taskAccess(v, taskId) {
@@ -649,14 +694,16 @@ async function bootstrapFor(v) {
   const pendings = allAppr.filter(a => a.status === 'pending' && (isBoss || +a.requester_id === +v.m));
   pendings.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
   const approvals = pendings.slice(0, 50).map(a => apprPublic(a, isBoss));
-  const [cmtUnreadRes, apprSeenTs] = await Promise.all([
+  const [cmtUnreadRes, apprSeenTs, assignSeenTs] = await Promise.all([
     getUnreadCommentsFor(v, tasks),
     ensureApprSeenBaseline(+v.m),
+    ensureAssignBaseline(+v.m),
   ]);
   const apprResultUnread = allAppr.filter(a => +a.requester_id === +v.m
     && (a.status === 'approved' || a.status === 'rejected') && a.resolved_at
     && (Date.parse(a.resolved_at) || 0) > apprSeenTs).length;
-  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals, unread_comments: cmtUnreadRes.unread, appr_result_unread: apprResultUnread };
+  const assignUnread = computeAssignUnseen(tasks, +v.m, assignSeenTs).unread;
+  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals, unread_comments: cmtUnreadRes.unread, appr_result_unread: apprResultUnread, assign_unread: assignUnread };
 }
 async function computeReminders(v) {
   const mine = await assemble();
@@ -668,6 +715,7 @@ async function computeReminders(v) {
   const items = [];
   for (const m of pool) {
     const entries = [];
+    const listedNodeIds = new Set();
     for (const t of mine.tasks) {
       if (t.status === 'done' || closingIds.has(+t.id)) continue;
       const involved = t.owners.includes(m.id) || t.nodes.some(n => n.member_id === m.id);
@@ -677,10 +725,24 @@ async function computeReminders(v) {
         if (n.due_date && n.due_date <= warn) {
           const od = n.due_date < today;
           const tag = od ? `已逾期${diff(today, n.due_date)}天` : (n.due_date === today ? '今天截止' : '明天截止');
+          listedNodeIds.add(n.id);
           entries.push({ type: 'node', cat: t.category || '任务', task: t.title, node: n.name, tag, overdue: od });
         }
       }
       if (t.owners.includes(m.id) && t.due_date && t.due_date < today) entries.push({ type: 'task', cat: t.category || '任务', task: t.title, tag: `整体已逾期${diff(today, t.due_date)}天`, overdue: true });
+    }
+    // 新分派/改派未完成节点并入每日提醒（按节点 id 与临期/逾期项去重；历史 assigned_at=NULL 的存量节点不算新派）
+    const visForAssign = filterFor(mine, { role: m.role, m: m.id });
+    const assignSeen = (mine.assignCursors || {})[m.id] || 0;
+    const assignUnseenNodes = computeAssignUnseen(visForAssign, m.id, assignSeen).nodesByTask;
+    for (const [tid, ns] of Object.entries(assignUnseenNodes)) {
+      const t = mine.tasks.find(x => +x.id === +tid);
+      if (!t) continue;
+      for (const n of ns) {
+        if (listedNodeIds.has(n.id)) continue;
+        listedNodeIds.add(n.id);
+        entries.push({ type: 'node', cat: t.category || '任务', task: t.title, node: n.name, tag: '新分派待处理', overdue: false });
+      }
     }
     // 未读沟通并入每日提醒：复用 assemble 已取的评论元数据与 settings 游标，不新增逐人查询、不发单独邮件
     const visTasks = filterFor(mine, { role: m.role, m: m.id });
@@ -973,15 +1035,24 @@ const server = http.createServer(async (req, res) => {
         else await patch('tasks', `id=eq.${id}`, { ttype: b.ttype });
       }
       if (Array.isArray(b.nodes)) {
+        const nowIso = new Date().toISOString();
+        const oldNodes = await getRows('nodes', `task_id=eq.${id}&select=id,member_id`);
+        const oldMemById = {};
+        for (const on of oldNodes) oldMemById[+on.id] = on.member_id == null ? null : +on.member_id;
         for (const nid of (b.node_delete || []).map(Number).filter(Boolean)) await del('nodes', `id=eq.${nid}`);
         for (const n of b.nodes) {
           if (!n || !String(n.name || '').trim()) continue;
           if (n.id) {
+            const nextM = n.member_id ? +n.member_id : null;
             const nPatch = { name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: !!n.done };
             if (!n.done) nPatch.closed_via = null; // 编辑中取消勾选时同步清标记；保持勾选则不动原标记
+            // 仅新出现或换执行人时推进分派时间；只改名称/截止日期不重新骚扰执行人
+            if (!Object.prototype.hasOwnProperty.call(oldMemById, +n.id) || oldMemById[+n.id] !== nextM) {
+              if (nextM) { nPatch.assigned_at = nowIso; nPatch.assigned_by = +v.m; }
+            }
             await patch('nodes', `id=eq.${+n.id}`, nPatch);
           }
-          else await post('nodes', [{ task_id: id, name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: false }]);
+          else await post('nodes', [{ task_id: id, name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: false, assigned_at: nowIso, assigned_by: +v.m }]);
         }
       }
       logActivity(id, +v.m, v.n, '编辑任务');
@@ -1029,11 +1100,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && p === '/api/comments/unread') {
       // 轻量轮询接口：同步未读沟通计数、评论总数与审批结果未读数（不拉评论正文）
-      const [mine, apprSeen, allAppr] = await Promise.all([assemble(), readApprSeenState(+v.m), getApprovals()]);
-      const r = await getUnreadCommentsFor(v, filterFor(mine, v));
+      const [mine, apprSeen, allAppr, assignSeen] = await Promise.all([assemble(), readApprSeenState(+v.m), getApprovals(), readAssignSeenState(+v.m)]);
+      const vis = filterFor(mine, v);
+      const r = await getUnreadCommentsFor(v, vis);
       r.appr_result_unread = apprSeen.exists
         ? allAppr.filter(a => +a.requester_id === +v.m && (a.status === 'approved' || a.status === 'rejected') && a.resolved_at && (Date.parse(a.resolved_at) || 0) > apprSeen.ts).length
         : 0;
+      r.assign_unread = assignSeen.exists ? computeAssignUnseen(vis, +v.m, assignSeen.ts).unread : {};
       return json(res, 200, r);
     }
     if (req.method === 'POST' && p === '/api/comment/read') {
@@ -1061,6 +1134,17 @@ const server = http.createServer(async (req, res) => {
       const r = await advanceCmtCursors(v.m, updates);
       if (!r.ok) return json(res, 409, { error: '并发冲突，请稍后刷新' });
       return json(res, 200, { ok: true, updated: Object.keys(updates).length });
+    }
+    if (req.method === 'POST' && p === '/api/node-assign/read') {
+      const b = await readBody(req); const tid = +b.task_id;
+      if (!Number.isInteger(tid) || tid <= 0) return json(res, 400, { error: '缺少有效 task_id' });
+      const seenAt = Number(b.seen_at);
+      if (!Number.isFinite(seenAt) || seenAt <= 0) return json(res, 400, { error: '缺少有效 seen_at' });
+      const acc = await taskAccess(v, tid);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      const r = await advanceAssignCursor(+v.m, seenAt);
+      if (!r.ok) return json(res, 409, { error: '并发冲突，请稍后刷新' });
+      return json(res, 200, { ok: true });
     }
     if (req.method === 'POST' && p === '/api/approvals/mark-seen') {
       // 审批结果红点标已读：monotonic 游标 + CAS，防并发回退

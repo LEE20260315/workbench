@@ -251,7 +251,9 @@ def main():
                     page.wait_for_timeout(300)
                     record("UI-04", "负责人视图与发起入口可见", page.locator("#btnTask").is_visible() and (page.locator("#rnAdmin").is_visible() or page.locator("#tabAdmin").is_visible()), f"tasks={page.evaluate('() => DATA.tasks.length')}", "high")
 
-                    # 新功能：优先级文字徽标、默认优先级排序、节点/看板折叠、详情内调优先级
+                    # 卡片组件细节（优先级徽标/节点折叠/详情/软锁）在全明细视图下回归；紧凑卡墙由 UI-46/MOB-07 专测
+                    page.evaluate("() => setPeopleLayout('full')")
+                    page.wait_for_selector("#app .pridot", timeout=10000)
                     pri_texts = page.locator("#app .pridot").all_inner_texts()
                     pri_order = page.evaluate("() => sortTasks(DATA.tasks).map(t => t.id)")
                     record("UI-24", "优先级以文字徽标显示，默认按优先级排序", set(["高优先级", "中优先级", "低优先级"]).issubset(set(pri_texts)) and pri_order[:4] == [1, 3, 2, 4], f"labels={pri_texts} order={pri_order}", "high")
@@ -852,7 +854,9 @@ def main():
                 close_setup_if_open(p38, "董理-38")
                 p38.wait_for_function("() => VIEW==='people'", timeout=10000)
                 p38.wait_for_timeout(300)
-                card_zs = p38.locator("#app .card", has=p38.locator(".mname", has_text="张三")).first
+                p38.locator(".pw-card", has=p38.locator(".pw-pname", has_text="张三")).first.locator(".pw-bodybtn").click()
+                p38.wait_for_selector("#peopleFocusPanel .task", state="attached", timeout=10000)
+                card_zs = p38.locator("#peopleFocusPanel")
                 tblock = card_zs.locator(".task", has_text=TAG + "_部分归档").first
                 fold_txt = tblock.locator(".foldbtn").inner_text()
                 hint_txt = tblock.locator(".resthint").inner_text() if tblock.locator(".resthint").count() else ""
@@ -1097,7 +1101,9 @@ def main():
                 api(BASE, "/api/node/toggle", {"id": nA43["id"], "done": True}, token=ztok43)
                 p43.evaluate("() => load(true)")
                 p43.wait_for_function("(tid) => { const t=DATA.tasks.find(x=>x.id===tid); return t && t.nodes.find(n=>n.name==='节点甲本人').done && t.status!=='done'; }", arg=t43, timeout=10000)
-                card43 = p43.locator("#app .card", has=p43.locator(".mname", has_text="张三")).first.locator(".task", has_text=TAG + "_代完结标签").first
+                p43.locator(".pw-card", has=p43.locator(".pw-pname", has_text="张三")).first.locator(".pw-bodybtn").click()
+                p43.wait_for_timeout(200)
+                card43 = p43.locator("#peopleFocusPanel .task", has_text=TAG + "_代完结标签").first
                 fb43 = card43.locator(".foldbtn")
                 if fb43.get_attribute("aria-expanded") != "true":
                     fb43.click(); p43.wait_for_timeout(200)
@@ -1212,6 +1218,371 @@ def main():
                         api(BASE, "/api/task/delete", {"id": tid}, token=bt44)
             except Exception as e:  # noqa: BLE001
                 record("UI-44", "会话新标记与全部已读", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-45：编辑任务新增/改派节点 → 原卡片槽位原地亮「新派 N」→ 点击进详情定位高亮节点并标记已知悉
+            try:
+                bt45 = api_login(BASE, "董理", "boss-code")
+                _, add45 = api(BASE, "/api/task/add", {"title": TAG + "_新派通知", "owners": [2], "collaborators": [3], "nodes": [{"name": "原有李四节点", "member_id": 3}]}, token=bt45)
+                t45 = add45.get("task_id")
+                ctx45 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p45 = ctx45.new_page(); attach(p45, "new-assign")
+                p45.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p45.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p45, "张三", "zhangsan-code")
+                wait_app(p45, "个人视图")
+                close_setup_if_open(p45, "张三-45")
+                p45.wait_for_selector(f'#app .task[data-task="{t45}"]', state="attached", timeout=10000)
+                p45.evaluate(f"() => {{ document.querySelector('#app .task[data-task=\"{t45}\"]').__keepNode = 'yes'; }}")
+                _, b45 = api(BASE, "/api/bootstrap", token=bt45)
+                curT45 = next(t for t in b45["tasks"] if t["id"] == t45)
+                payload45 = [{"id": n["id"], "name": n["name"], "member_id": n["member_id"], "due_date": n["due_date"], "done": n["done"]} for n in curT45["nodes"]]
+                payload45.append({"id": None, "name": "刚刚加给张三的节点", "member_id": 2, "due_date": None, "done": False})
+                api(BASE, "/api/task/update", {"id": t45, "nodes": payload45}, token=bt45)
+                p45.evaluate("() => pollUnread()")
+                p45.wait_for_selector(f'[data-assign-slot="{t45}"] .assign-btn', state="visible", timeout=10000)
+                assign_btn_txt = p45.locator(f'[data-assign-slot="{t45}"] .assign-btn').first.inner_text()
+                same_dom45 = p45.evaluate(f"() => document.querySelector('#app .task[data-task=\"{t45}\"]').__keepNode === 'yes'")
+                shot(p45, "ui45-assign-badge.png")
+                p45.locator(f'[data-assign-slot="{t45}"] .assign-btn').first.click()
+                p45.wait_for_selector("#mDetail.on .node.new-assign", state="attached", timeout=10000)
+                fresh_node_visible = p45.locator("#mDetail .node.new-assign", has_text="刚刚加给张三的节点").count() == 1
+                new_node_tags = p45.locator("#mDetail .newassign-tag").count()
+                p45.wait_for_function("(tid) => !ASSIGN_UNREAD[tid]", arg=t45, timeout=10000)
+                p45.wait_for_timeout(600)
+                slot_cleared = p45.locator(f'[data-assign-slot="{t45}"] .assign-btn').count() == 0
+                _, bz45 = api(BASE, "/api/bootstrap", token=api_login(BASE, "张三", "zhangsan-code"))
+                srv_cleared = not (bz45.get("assign_unread") or {}).get(str(t45))
+                ok45 = "新派 1" in assign_btn_txt and same_dom45 and fresh_node_visible and new_node_tags == 1 and slot_cleared and srv_cleared
+                record("UI-45", "新增节点派给他人→原地亮「新派 N」胶囊（不重建卡片）→点胶囊高亮新节点并持久消除", ok45,
+                       f"btn={assign_btn_txt!r} sameDom={same_dom45} tags={new_node_tags} cleared={slot_cleared}/{srv_cleared}", "high")
+                ctx45.close()
+                api(BASE, "/api/task/delete", {"id": t45}, token=bt45)
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-45", "新分派节点提醒闭环", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # MOB-05：390px 真触屏模拟——同一张卡同时压测「未读沟通红点 + 新派胶囊 + 剩余提示」+ 详情弹窗触屏发评论
+            try:
+                btM5 = api_login(BASE, "董理", "boss-code")
+                ltM5 = api_login(BASE, "李四", "lisi-code")
+                _, addM5 = api(BASE, "/api/task/add", {"title": TAG + "_手机综合卡", "owners": [2], "collaborators": [3], "nodes": [{"name": "李四未勾的尾部节点名称较长", "member_id": 3}]}, token=btM5)
+                tM5 = addM5.get("task_id")
+                _, bM5 = api(BASE, "/api/bootstrap", token=btM5)
+                curM5 = next(t for t in bM5["tasks"] if t["id"] == tM5)
+                api(BASE, "/api/task/update", {"id": tM5, "nodes": [{"id": curM5["nodes"][0]["id"], "name": curM5["nodes"][0]["name"], "member_id": 3, "done": False}, {"name": "刚分派给张三的新节点", "member_id": 2, "done": False}]}, token=btM5)
+                api(BASE, "/api/comment", {"task_id": tM5, "body": "手机上也要能看到这条未读沟通"}, token=ltM5)
+
+                mctx5 = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai", is_mobile=True, has_touch=True, reduced_motion="reduce")
+                mp5 = mctx5.new_page(); attach(mp5, "mob5")
+                mp5.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                mp5.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(mp5, "张三", "zhangsan-code")
+                wait_app(mp5, "个人视图")
+                close_setup_if_open(mp5, "张三-m5")
+                mp5.locator(f'[data-assign-slot="{tM5}"] .assign-btn').first.wait_for(state="visible", timeout=10000)
+                overflow_m5 = mp5.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
+                # 卡片内三类提示同时可见且不超出卡片右边界
+                cardM5 = mp5.locator(f'#app .task[data-task="{tM5}"]').first
+                cbox = cardM5.bounding_box()
+                u_badge_vis = cardM5.locator(".cmtbadge.unread").is_visible()
+                a_btn_vis = cardM5.locator(".assign-btn").is_visible()
+                rest_vis = cardM5.locator(".resthint").is_visible()
+                rbox = cardM5.locator(".resthint").bounding_box()
+                in_card_ok = bool(cbox and rbox and rbox["x"] >= cbox["x"] - 1 and rbox["x"] + rbox["width"] <= cbox["x"] + cbox["width"] + 1)
+                # 顶栏沟通提醒按钮手机首屏完整可见
+                hdr_cmt_ok = mp5.evaluate("() => { const b=document.getElementById('btnCmtUnread').getBoundingClientRect(); return b.width>0 && b.left>=0 && b.right<=window.innerWidth; }")
+                shot(mp5, "mob05-card.png")
+                # 先测沟通提醒面板与「全部标为已读」（避免后续打开详情把唯一未读评论读掉导致按钮隐藏），并验证新派胶囊独立保留
+                mp5.locator("#btnCmtUnread").tap()
+                mp5.wait_for_selector("#mUnread.on", state="visible", timeout=10000)
+                abox = mp5.locator("#btnCmtAllRead").bounding_box()
+                abtn_fit = bool(abox and abox["width"] > 0 and abox["x"] >= -1 and abox["x"] + abox["width"] <= 391)
+                shot(mp5, "mob05-unread.png")
+                mp5.locator("#btnCmtAllRead").tap()
+                mp5.wait_for_function("() => Object.keys(UNREAD_CMT).length === 0", timeout=10000)
+                mp5.keyboard.press("Escape"); mp5.wait_for_timeout(350)
+                assign_survives_comment_read = cardM5.locator(".assign-btn").is_visible()
+                # 触屏点击新派胶囊 → 详情高亮新节点 + 触屏发送评论
+                cardM5.locator(".assign-btn").first.tap()
+                mp5.wait_for_selector("#mDetail.on .node.new-assign .newassign-tag", state="attached", timeout=10000)
+                mbox = mp5.locator("#mDetail .box").first.bounding_box()
+                mbox_fit = bool(mbox and mbox["width"] <= 391 and mbox["x"] >= -1)
+                shot(mp5, "mob05-detail.png")
+                mp5.fill("#cmtInput", "手机端发送测试意见")
+                mp5.locator("#cmtSend").tap()
+                mp5.wait_for_function("() => !CMT_SUBMITTING && document.getElementById('cmtList').innerText.includes('手机端发送测试意见')", timeout=10000)
+                mp5.keyboard.press("Escape"); mp5.wait_for_timeout(350)
+                overflow_after = mp5.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
+                mctx5.close()
+                okM5 = (not overflow_m5 and not overflow_after and u_badge_vis and a_btn_vis and rest_vis and in_card_ok and hdr_cmt_ok and mbox_fit and abtn_fit and assign_survives_comment_read)
+                record("MOB-05", "390触屏：未读/新派/剩余提示同卡共存不溢出+点新派进详情+发评论+全部已读触屏可用", okM5,
+                       f"ovf={overflow_m5}/{overflow_after} u/a/r={u_badge_vis}/{a_btn_vis}/{rest_vis} inCard={in_card_ok} hdr={hdr_cmt_ok} mboxFit={mbox_fit} abtnFit={abtn_fit}", "high")
+                api(BASE, "/api/task/delete", {"id": tM5}, token=btM5)
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("MOB-05", "390触屏综合交互", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # MOB-06：负责人 390px 卡片「直接完结」按钮在卡内可点 + 360px 窄屏手机无横向溢出
+            try:
+                btM6 = api_login(BASE, "董理", "boss-code")
+                _, addM6 = api(BASE, "/api/task/add", {"title": TAG + "_负责人手机卡", "owners": [2], "collaborators": [3], "nodes": [{"name": "甲节点", "member_id": 2}, {"name": "乙节点待他人", "member_id": 3}]}, token=btM6)
+                tM6 = addM6.get("task_id")
+                zt6 = api_login(BASE, "张三", "zhangsan-code")
+                bM6 = api(BASE, "/api/bootstrap", token=btM6)[1]
+                nA6 = next(n["id"] for t in bM6["tasks"] if t["id"] == tM6 for n in t["nodes"] if n["name"] == "甲节点")
+                api(BASE, "/api/node/toggle", {"id": nA6, "done": True}, token=zt6)
+
+                mctx6 = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai", is_mobile=True, has_touch=True, reduced_motion="reduce")
+                mp6 = mctx6.new_page(); attach(mp6, "mob6")
+                mp6.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                mp6.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(mp6, "董理", "boss-code")
+                wait_app(mp6, "负责人视图")
+                close_setup_if_open(mp6, "董理-m6")
+                mp6.locator(".pw-card", has=mp6.locator(".pw-pname", has_text="张三")).first.locator(".pw-bodybtn").tap()
+                mp6.wait_for_selector("#peopleFocusPanel .restbtn", state="visible", timeout=10000)
+                cardB6 = mp6.locator(f'#peopleFocusPanel .task[data-task="{tM6}"]').first
+                restBtn6 = cardB6.locator(".restbtn").first
+                restBtn6.wait_for(state="visible", timeout=10000)
+                cb6 = cardB6.bounding_box(); rb6 = restBtn6.bounding_box()
+                btn_in_card = bool(cb6 and rb6 and rb6["x"] >= cb6["x"] - 1 and rb6["x"] + rb6["width"] <= cb6["x"] + cb6["width"] + 1)
+                shot(mp6, "mob06-boss-card.png")
+                restBtn6.tap()
+                mp6.wait_for_selector(f'#app .arch-body .task[data-task="{tM6}"]', state="attached", timeout=10000)
+                ovf_boss = mp6.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
+                mctx6.close()
+
+                sctx = browser.new_context(viewport={"width": 360, "height": 740}, locale="zh-CN", timezone_id="Asia/Shanghai", is_mobile=True, has_touch=True, reduced_motion="reduce")
+                sp = sctx.new_page(); attach(sp, "mob6-360")
+                sp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                sp.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(sp, "张三", "zhangsan-code")
+                wait_app(sp, "个人视图")
+                close_setup_if_open(sp, "张三-360")
+                ovf_360 = sp.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
+                sctx.close()
+                api(BASE, "/api/task/delete", {"id": tM6}, token=btM6)
+                record("MOB-06", "负责人390触屏点「直接完结」按钮在卡内可触按 + 360窄屏无横向溢出", (btn_in_card and not ovf_boss and not ovf_360),
+                       f"btnInCard={btn_in_card} ovfBoss={ovf_boss} ovf360={ovf_360}", "high")
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("MOB-06", "手机端直接完结与360窄屏", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-46：负责人紧凑卡墙：首屏全员可见容量、点卡下钻切换、↑置顶、按风险排、HTML5拖拽排序持久化、全明细切换与刷新记忆
+            try:
+                ctx46 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p46 = ctx46.new_page(); attach(p46, "pw-wall")
+                p46.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p46.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p46, "董理", "boss-code")
+                wait_app(p46, "负责人视图")
+                close_setup_if_open(p46, "董理-46")
+                p46.evaluate("() => { try { ['wb_people_layout','wb_people_sort','wb_people_order','wb_people_focus'].forEach(k=>localStorage.removeItem(k)); } catch(e){} }")
+                p46.evaluate("() => { PEOPLE_MODE='wall'; PEOPLE_SORT_MODE='manual'; PEOPLE_ORDER=[]; render(); }")
+                p46.wait_for_selector("#app .pw-card", state="attached", timeout=10000)
+                cap = p46.evaluate("""() => {
+                    const cards = [...document.querySelectorAll('#app .pw-card')];
+                    const inFirst = cards.filter(c => { const r = c.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }).length;
+                    return { total: cards.length, inFirst, hasPanel: !!document.getElementById('peopleFocusPanel') };
+                }""")
+                active_cnt = p46.evaluate("() => DATA.members.filter(m => m.active !== false).length")
+                # 点李四卡片 → 下钻面板原地切换到李四
+                li_id = p46.evaluate("() => DATA.members.find(m => m.name === '李四').id")
+                p46.locator(f'.pw-card[data-people-card="{li_id}"] .pw-bodybtn').click()
+                panel_mid = p46.locator("#peopleFocusPanel").get_attribute("data-focus-mid")
+                panel_hdr = p46.locator("#peopleFocusPanel .mname").first.inner_text()
+                focus_ok = int(panel_mid or 0) == int(li_id) and "李四" in panel_hdr
+                # ↑ 置顶按钮：把赵六置顶并写入 localStorage
+                zhao_id = p46.evaluate("() => DATA.members.find(m => m.name === '赵六').id")
+                p46.locator(f'.pw-card[data-people-card="{zhao_id}"] .pw-pin').click()
+                first_after_pin = p46.locator("#app .pw-card").first.get_attribute("data-people-card")
+                saved_order = p46.evaluate("() => JSON.parse(localStorage.getItem('wb_people_order') || '[]')")
+                pin_ok = int(first_after_pin or 0) == int(zhao_id) and saved_order[0] == zhao_id
+                # 按风险排：逾期数从左到右、从上到下非递增
+                p46.locator("button", has_text="按风险排").first.click()
+                ovs = p46.locator("#app .pw-card .pw-stats b").all_inner_texts()
+                # 每张卡 3 个数字，第 1 个是逾期
+                ov_seq = [int(ovs[i]) for i in range(0, len(ovs), 3)]
+                risk_ok = all(ov_seq[i] >= ov_seq[i+1] for i in range(len(ov_seq)-1)) and p46.evaluate("() => PEOPLE_SORT_MODE") == "risk"
+                # 真实 HTML5 拖拽：拖赵六手柄到李四卡片上 → 顺序改变并写入 localStorage
+                p46.locator("button", has_text="我的顺序").first.click()
+                order_before = p46.evaluate("() => JSON.parse(localStorage.getItem('wb_people_order') || '[]')")
+                src_sel = f'[data-pdrag="{zhao_id}"]'
+                tgt_sel = f'.pw-card[data-people-card="{li_id}"]'
+                p46.drag_and_drop(src_sel, tgt_sel)
+                p46.wait_for_timeout(300)
+                order_after = p46.evaluate("() => JSON.parse(localStorage.getItem('wb_people_order') || '[]')")
+                drag_changed = order_after != order_before and zhao_id in order_after and li_id in order_after
+                # 切换「全明细视图」再切回，且刷新后记住偏好
+                p46.locator("#app .pw-seg button", has_text="全明细视图").click()
+                p46.wait_for_selector("#app .card[data-people-full]", state="attached", timeout=10000)
+                full_mode_ok = p46.evaluate("() => PEOPLE_MODE === 'full'") and p46.locator("#app .card[data-people-full]").count() >= 1
+                p46.locator("#app .pw-seg button", has_text="紧凑卡墙").click()
+                p46.wait_for_selector("#app .pw-card", state="attached", timeout=10000)
+                shot(p46, "ui46-wall-desktop.png")
+                p46.reload(wait_until="domcontentloaded")
+                p46.wait_for_function("() => typeof DATA !== 'undefined' && DATA && document.querySelectorAll('#app .pw-card').length > 0", timeout=30000)
+                reload_ok = p46.evaluate("() => PEOPLE_MODE === 'wall'")
+                ctx46.close()
+                # 全部成员首屏可见（一屏看全员的硬指标）
+                all_fit_first_screen = cap["total"] == active_cnt and cap["inFirst"] == active_cnt
+                ok46 = all_fit_first_screen and cap["hasPanel"] and focus_ok and pin_ok and risk_ok and drag_changed and full_mode_ok and reload_ok
+                record("UI-46", "紧凑卡墙一屏看全员 + 下钻切换 + ↑置顶 + 风险排 + 拖拽排序持久化 + 全明细切换记忆", ok46,
+                       f"firstScreen={cap['inFirst']}/{cap['total']} focus={focus_ok} pin={pin_ok} risk={risk_ok} drag={drag_changed} fullToggle={full_mode_ok} reload={reload_ok}", "high")
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-46", "紧凑总览卡墙与排序", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # MOB-07：390px 触屏：点摘要卡下钻明细、↑置顶按钮触屏可用、切全明细无横向溢出
+            try:
+                mctx7 = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai", is_mobile=True, has_touch=True, reduced_motion="reduce")
+                mp7 = mctx7.new_page(); attach(mp7, "mob-wall")
+                mp7.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                mp7.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(mp7, "董理", "boss-code")
+                wait_app(mp7, "负责人视图")
+                close_setup_if_open(mp7, "董理-m7")
+                mp7.evaluate("() => { PEOPLE_MODE='wall'; render(); }")
+                mp7.wait_for_selector("#app .pw-card", state="attached", timeout=10000)
+                ovf_wall = mp7.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
+                two_cols = mp7.evaluate("() => { const c = document.querySelectorAll('#app .pw-card'); if (c.length < 2) return false; return Math.abs(c[0].getBoundingClientRect().top - c[1].getBoundingClientRect().top) < 2; }")
+                w_id = mp7.evaluate("() => DATA.members.find(m => m.name === '王五').id")
+                mp7.locator(f'.pw-card[data-people-card="{w_id}"] .pw-bodybtn').tap()
+                mp7.wait_for_function("(id) => document.getElementById('peopleFocusPanel') && document.getElementById('peopleFocusPanel').getAttribute('data-focus-mid') === String(id)", arg=w_id, timeout=10000)
+                panel_visible = mp7.locator("#peopleFocusPanel").is_visible()
+                mp7.locator("#peopleFocusPanel").screenshot(path=str(ART / "mob07-wall-panel.png"))
+                # ↑置顶触屏可点
+                mp7.evaluate("() => window.scrollTo(0, 0)")
+                mp7.wait_for_timeout(200)
+                mp7.locator(f'.pw-card[data-people-card="{w_id}"] .pw-pin').tap()
+                pin_first_m = mp7.locator("#app .pw-card").first.get_attribute("data-people-card")
+                # 切全明细视图手机端无溢出再切回
+                mp7.evaluate("() => setPeopleLayout('full')")
+                mp7.wait_for_timeout(250)
+                ovf_full = mp7.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
+                mp7.evaluate("() => setPeopleLayout('wall')")
+                mp7.wait_for_timeout(250)
+                shot(mp7, "mob07-wall-mobile.png")
+                mctx7.close()
+                okM7 = (not ovf_wall and two_cols and panel_visible and int(pin_first_m or 0) == int(w_id) and not ovf_full)
+                record("MOB-07", "390触屏卡墙无溢出、点卡下钻明细、↑置顶触屏可用、全明细切换无溢出", okM7,
+                       f"ovf={ovf_wall}/{ovf_full} panel={panel_visible} pinFirst={pin_first_m}", "high")
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("MOB-07", "手机端紧凑卡墙", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-47：卡墙重排 FLIP 动效（拖拽落位/置顶有真实位移过渡；减少动态偏好下跳过动画）
+            try:
+                bt47 = api_login(BASE, "董理", "boss-code")
+                ctx47 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
+                p47 = ctx47.new_page(); attach(p47, "pw-flip")
+                p47.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p47.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p47, "董理", "boss-code")
+                wait_app(p47, "负责人视图")
+                close_setup_if_open(p47, "董理-47")
+                p47.evaluate("() => { PEOPLE_MODE='wall'; PEOPLE_SORT_MODE='manual'; PEOPLE_ORDER=[]; render(); }")
+                p47.wait_for_selector("#app .pw-card", state="attached", timeout=10000)
+                ids47 = p47.evaluate("() => [...document.querySelectorAll('#app .pw-card')].map(c => +c.getAttribute('data-people-card'))")
+                src47, tgt47 = ids47[0], ids47[2]
+                p47.drag_and_drop(f'[data-pdrag="{src47}"]', f'.pw-card[data-people-card="{tgt47}"]')
+                p47.wait_for_selector("#app .pw-card.pw-flip", state="attached", timeout=2000)
+                motion = p47.evaluate("() => { const el=document.querySelector('.pw-card.pw-flip'); return el ? getComputedStyle(el).transform : 'none'; }")
+                has_matrix = motion.startswith("matrix")
+                p47.wait_for_function("() => !document.querySelector('#app .pw-card.pw-flip')", timeout=3000)
+                order47 = p47.evaluate("() => JSON.parse(localStorage.getItem('wb_people_order')||'[]')")
+                landed = order47[0] == tgt47 or src47 in order47[:3]
+                p47.wait_for_timeout(150)
+                p47.locator(f'.pw-card[data-people-card="{ids47[3]}"] .pw-pin').click()
+                pin_flips = p47.wait_for_selector("#app .pw-card.pw-flip", state="attached", timeout=2000) is not None
+                ctx47.close()
+
+                rctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                rp = rctx.new_page(); attach(rp, "pw-noflip")
+                rp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                rp.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(rp, "董理", "boss-code")
+                wait_app(rp, "负责人视图")
+                close_setup_if_open(rp, "董理-r47")
+                rp.evaluate("() => { PEOPLE_MODE='wall'; PEOPLE_SORT_MODE='manual'; render(); }")
+                rp.locator("button", has_text="按风险排").first.click()
+                rp.wait_for_timeout(120)
+                no_anim_when_reduce = rp.locator("#app .pw-card.pw-flip").count() == 0
+                rctx.close()
+                ok47 = has_matrix and landed and pin_flips and no_anim_when_reduce
+                record("UI-47", "卡墙拖拽落位与置顶有 FLIP 位移过渡（computed transform=matrix）且动画后清理；减少动态偏好时跳过动画", ok47,
+                       f"matrix={motion[:28]!r} landed={landed} pinFlip={pin_flips} reduceSkip={no_anim_when_reduce}", "medium")
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-47", "卡墙重排 FLIP 动效", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
+
+            # UI-48：视图切换动效——页签滑动指示器跟随 + #app viewIn 入场 + 手机端药丸对齐 + 减少动态偏好下全部关闭
+            try:
+                ctx48 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
+                p48 = ctx48.new_page(); attach(p48, "view-anim")
+                p48.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p48.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p48, "董理", "boss-code")
+                wait_app(p48, "负责人视图")
+                close_setup_if_open(p48, "董理-48")
+                # 1440 宽屏下顶部 .segmented 隐藏，实际可见的是左侧栏 .railnav 切换条
+                ind_state = p48.evaluate("""() => { const i=document.querySelector('#railnav > .seg-ind'); if(!i) return null;
+                    const a=document.querySelector('#railnav .rn.on').getBoundingClientRect(), r=i.getBoundingClientRect();
+                    return { show:i.classList.contains('show'), alignX:Math.abs(r.left-a.left)<2, alignW:Math.abs(r.width-a.width)<2, dur:getComputedStyle(i).transitionDuration }; }""")
+                before_t = p48.evaluate("() => getComputedStyle(document.querySelector('#railnav > .seg-ind')).transform")
+                click_view(p48, "board")
+                anim_running = p48.evaluate("() => { const a=document.getElementById('app'); return { cls:a.classList.contains('anim-in'), name:getComputedStyle(a).animationName }; }")
+                p48.wait_for_timeout(450)
+                after_state = p48.evaluate("""() => { const i=document.querySelector('#railnav > .seg-ind');
+                    const a=document.querySelector('#railnav .rn.on').getBoundingClientRect(), r=i.getBoundingClientRect();
+                    return { alignX:Math.abs(r.left-a.left)<2, alignW:Math.abs(r.width-a.width)<2, t:getComputedStyle(i).transform }; }""")
+                click_view(p48, "people")
+                p48.wait_for_timeout(450)
+                back_ok = p48.evaluate("() => { const i=document.querySelector('#railnav > .seg-ind'); const a=document.querySelector('#railnav .rn.on').getBoundingClientRect(), r=i.getBoundingClientRect(); return Math.abs(r.left-a.left)<2; }")
+                ctx48.close()
+
+                mctx8 = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="zh-CN", reduced_motion="no-preference")
+                mp8 = mctx8.new_page(); attach(mp8, "view-anim-m")
+                mp8.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                mp8.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(mp8, "董理", "boss-code")
+                wait_app(mp8, "负责人视图")
+                close_setup_if_open(mp8, "董理-m8")
+                mp8.wait_for_timeout(300)
+                mp8.locator("#bottomnav .bn", has_text="看板").tap()
+                mp8.wait_for_timeout(500)
+                mob = mp8.evaluate("""() => { const w=document.getElementById('bottomnav'); const i=w.querySelector(':scope > .seg-ind'); const a=w.querySelector('.bn.on');
+                    if(!i||!a) return { ok:false }; const ir=i.getBoundingClientRect(), ar=a.getBoundingClientRect();
+                    return { ok:true, alignX:Math.abs(ir.left-ar.left)<2, alignW:Math.abs(ir.width-ar.width)<2,
+                             bnBg:getComputedStyle(a).backgroundColor, ovf:document.documentElement.scrollWidth>window.innerWidth }; }""")
+                mp8.screenshot(path=str(ART / "ui48-mobile-pill.png"))
+                mctx8.close()
+
+                rctx8 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", reduced_motion="reduce")
+                rp8 = rctx8.new_page(); attach(rp8, "view-anim-r")
+                rp8.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                rp8.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(rp8, "董理", "boss-code")
+                wait_app(rp8, "负责人视图")
+                close_setup_if_open(rp8, "董理-r8")
+                click_view(rp8, "board")
+                rp8.wait_for_timeout(200)
+                reduce_ok = rp8.evaluate("""() => { const i=document.querySelector('#railnav > .seg-ind'); const a=document.getElementById('app');
+                    const cs=getComputedStyle(i), an=getComputedStyle(a).animationName;
+                    const ar=document.querySelector('#railnav .rn.on').getBoundingClientRect(), r=i.getBoundingClientRect();
+                    return (cs.transitionDuration==='0s'||cs.transitionDuration==='0.000s') && (an==='none') && Math.abs(r.left-ar.left)<2; }""")
+                rctx8.close()
+
+                ok48 = (ind_state and ind_state["show"] and ind_state["alignX"] and ind_state["alignW"] and "0.34s" in ind_state["dur"]
+                        and anim_running["cls"] and anim_running["name"] == "viewIn"
+                        and after_state["alignX"] and after_state["alignW"] and after_state["t"] != before_t and back_ok
+                        and mob.get("ok") and mob["alignX"] and mob["alignW"] and mob["bnBg"] in ("rgba(0, 0, 0, 0)", "transparent") and not mob["ovf"]
+                        and reduce_ok)
+                record("UI-48", "视图切换动效：页签滑动指示器对齐跟随 + viewIn 入场动画 + 手机底部药丸滑动 + 减少动态偏好下瞬时到位且无动画", ok48,
+                       f"init={ind_state} anim={anim_running} moved={after_state['t']!=before_t} back={back_ok} mob={mob} reduce={reduce_ok}", "medium")
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-48", "视图切换动效", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
 
             browser.close()
     finally:

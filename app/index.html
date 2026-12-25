@@ -51,18 +51,26 @@ button.mini{padding:5px 11px;font-size:12px;border-radius:9px}
 button:disabled{opacity:.55;cursor:not-allowed;transform:none!important;box-shadow:none!important}
 
 main{padding:26px 22px;max-width:1180px;margin:0 auto}
-.segmented{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:22px}
-.tab{position:relative;padding:11px 18px;color:var(--sub);font-size:14px;font-weight:560;cursor:pointer;transition:color .22s,background .22s,transform .22s var(--ease);user-select:none;border-radius:10px 10px 0 0}
+.segmented{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:22px;position:relative}
+.tab{position:relative;z-index:1;padding:11px 18px;color:var(--sub);font-size:14px;font-weight:560;cursor:pointer;transition:color .22s,background .22s,transform .22s var(--ease);user-select:none;border-radius:10px 10px 0 0}
 .tab:hover{color:var(--ink);background:var(--surface2)}
 .tab:active{transform:scale(.97)}
-.tab::after{content:"";position:absolute;left:14px;right:14px;bottom:-1px;height:2px;border-radius:2px;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .34s var(--ease)}
-.tab.on{color:var(--ink)}.tab.on::after{transform:scaleX(1)}
+.tab.on{color:var(--ink)}
+.seg-ind{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;opacity:0;transition:transform .34s var(--ease),width .34s var(--ease),height .34s var(--ease),opacity .25s;z-index:0}
+.seg-ind.show{opacity:1}
+.segmented>.seg-ind{top:auto;bottom:0;height:2px;background:var(--accent);border-radius:2px}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(312px,1fr));gap:16px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r2);padding:18px;box-shadow:var(--sh1);transition:transform .28s var(--ease),box-shadow .28s,border-color .28s}
 .card:hover{transform:translateY(-3px);box-shadow:var(--sh2);border-color:#e6dfce}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-#app.anim-in{animation:fade .3s var(--ease)}
+@keyframes viewIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+#app.anim-in{animation:viewIn .34s var(--ease)}
+#app.anim-in>.card{animation:rise .46s var(--ease) both}
+#app.anim-in>.card:nth-child(2){animation-delay:.06s}#app.anim-in>.card:nth-child(3){animation-delay:.12s}#app.anim-in>.card:nth-child(4){animation-delay:.18s}
+.anim-in .pw-card{animation:rise .42s var(--ease) both}
+.anim-in .pw-card:nth-child(2){animation-delay:.04s}.anim-in .pw-card:nth-child(3){animation-delay:.08s}.anim-in .pw-card:nth-child(4){animation-delay:.12s}.anim-in .pw-card:nth-child(n+5){animation-delay:.16s}
+.anim-in .pw-panel{animation:rise .4s var(--ease) both;animation-delay:.08s}
 .anim-in .grid .card{animation:rise .5s var(--ease) both}
 .anim-in .grid .card:nth-child(2){animation-delay:.05s}.anim-in .grid .card:nth-child(3){animation-delay:.10s}.anim-in .grid .card:nth-child(4){animation-delay:.15s}.anim-in .grid .card:nth-child(5){animation-delay:.20s}.anim-in .grid .card:nth-child(6){animation-delay:.25s}.anim-in .grid .card:nth-child(7){animation-delay:.30s}.anim-in .grid .card:nth-child(8){animation-delay:.35s}.anim-in .grid .card:nth-child(n+9){animation-delay:.40s}
 .anim-in .atask,.anim-in .amember{animation:rise .4s var(--ease) both}
@@ -137,10 +145,12 @@ main{padding:26px 22px;max-width:1180px;margin:0 auto}
   .railhead .rlabel{font-size:12px;font-weight:700;color:var(--sub);letter-spacing:.03em}
   .railfold{border:none;background:transparent;color:var(--mut);cursor:pointer;font-size:16px;line-height:1;padding:2px 8px;border-radius:8px;transition:.15s}
   .railfold:hover{background:var(--surface2);color:var(--ink)}
-  .railnav{display:flex;gap:4px;background:var(--surface2);border-radius:11px;padding:3px}
-  .railnav .rn{flex:1;text-align:center;font-size:12.5px;padding:7px 2px;border-radius:8px;color:var(--sub);cursor:pointer;font-weight:600;user-select:none;white-space:nowrap;transition:.15s}
+  .railnav{display:flex;gap:4px;background:var(--surface2);border-radius:11px;padding:3px;position:relative}
+  .railnav .rn{position:relative;z-index:1;flex:1;text-align:center;font-size:12.5px;padding:7px 2px;border-radius:8px;color:var(--sub);cursor:pointer;font-weight:600;user-select:none;white-space:nowrap;transition:color .2s,transform .16s var(--ease)}
   .railnav .rn:hover{color:var(--ink)}
-  .railnav .rn.on{background:var(--surface);color:var(--accent-d);box-shadow:0 1px 3px rgba(0,0,0,.10)}
+  .railnav .rn:active{transform:scale(.95)}
+  .railnav>.seg-ind{background:var(--surface);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.10)}
+  .railnav .rn.on{background:transparent;color:var(--accent-d)}
   .toolbar .q{flex:none;width:100%;max-width:none}
   .toolbar .fsel{flex:none;width:100%}
   .toolbar .tspacer{display:none}
@@ -212,6 +222,12 @@ main{padding:26px 22px;max-width:1180px;margin:0 auto}
 .urdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--over);flex:none}
 #btnAppr.appr-unread{background:var(--over-l);color:var(--over);border-color:#e5bfb7;font-weight:600}
 .closedvia-tag{flex:none;font-size:10.5px;color:var(--sub);background:var(--surface2);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+.aslot{display:inline-flex;align-items:center;flex:none}
+.aslot:empty{display:none}
+.assign-btn{background:var(--today-l);color:#8a6524;border-color:#e7d4ab;font-weight:600;font-size:11px;padding:2px 8px;border-radius:20px;white-space:nowrap}
+.assign-btn:hover{background:#f0e4c4}
+.node.new-assign{background:#fdf7e8}
+.newassign-tag{flex:none;font-size:10.5px;font-weight:600;color:#8a6524;background:var(--today-l);border:1px solid #e7d4ab;border-radius:6px;padding:1px 5px}
 .cslot{display:inline-flex;align-items:center;flex:none}
 .cmtbadge.unread{background:var(--over-l);color:var(--over);border-color:#e5bfb7;font-weight:600;gap:4px;cursor:pointer}
 .cmtbadge.unread:hover{background:#f2d8d2}
@@ -275,8 +291,9 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 .amember .info{flex:1;min-width:0}.amember .info b{font-weight:600;font-family:var(--serif);white-space:nowrap}
 .sec{font-family:var(--serif);font-weight:600;font-size:16px;margin:22px 0 12px;display:flex;align-items:center;gap:8px}.sec:first-child{margin-top:0}
 .bottomnav{display:none;position:fixed;left:12px;right:12px;bottom:calc(58px + env(safe-area-inset-bottom));background:rgba(255,253,248,.96);backdrop-filter:saturate(1.4) blur(14px);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh2);z-index:20;gap:2px;padding:5px}
-.bottomnav .bn{flex:1;text-align:center;padding:10px 4px;border-radius:13px;font-size:12.5px;color:var(--sub);cursor:pointer;transition:.2s;font-weight:560;user-select:none}
-.bottomnav .bn.on{color:var(--accent-d);background:var(--accent-soft)}
+.bottomnav .bn{position:relative;z-index:1;flex:1;text-align:center;padding:10px 4px;border-radius:13px;font-size:12.5px;color:var(--sub);cursor:pointer;transition:color .22s,transform .18s var(--ease);font-weight:560;user-select:none}
+.bottomnav>.seg-ind{background:var(--surface);border-radius:13px;box-shadow:0 1px 4px rgba(34,31,26,.13)}
+.bottomnav .bn.on{color:var(--accent-d);background:transparent;font-weight:650}
 .bottomnav .bn:active{transform:scale(.95)}
 
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -370,6 +387,48 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 @keyframes toastOut{from{opacity:1}to{opacity:0;transform:translateY(8px)}}
 @media (prefers-reduced-motion: reduce){.task{transition:none}.task.completing{transition:none}.task.just-done,.toast,.toast.out{animation:none}}
 @media(max-width:640px){.pri-hint{flex-basis:100%;margin-left:0}.pri-set{padding:8px 9px}}
+/* V1.8：负责人紧凑总览卡墙 + 下钻明细面板 */
+.pw-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.pw-seg{display:inline-flex;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:2px}
+.pw-seg button{border:none;background:transparent;padding:5px 11px;border-radius:8px;font-size:12px;cursor:pointer;color:var(--sub)}
+.pw-seg button.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(34,31,26,.08)}
+.pw-barhint{font-size:12px;color:var(--mut);margin-left:4px}
+.pw-layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(330px,1fr);gap:14px;align-items:start}
+.pw-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(186px,1fr));gap:10px}
+.pw-card{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 12px 11px;transition:transform .28s var(--ease),border-color .2s,box-shadow .2s,opacity .2s,background .2s}
+.pw-card.pw-flip{box-shadow:0 8px 20px rgba(34,31,26,.14);z-index:2;border-color:var(--accent)}
+.pw-card.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.pw-card.pw-dragging{opacity:.42}
+.pw-card.pw-dropbefore{box-shadow:0 -3px 0 var(--accent)}
+.pw-card.pw-dropafter{box-shadow:0 3px 0 var(--accent)}
+.pw-toprow{display:flex;align-items:center;gap:4px;margin-bottom:2px}
+.pw-handle{cursor:grab;color:var(--mut);font-size:13px;padding:2px 4px;user-select:none;letter-spacing:-2px;border-radius:4px}
+.pw-handle:hover{background:var(--surface2);color:var(--ink)}
+.pw-pin{margin-left:auto;flex:none;white-space:nowrap;border:1px solid var(--line);background:var(--surface2);color:var(--sub);border-radius:6px;font-size:11px;padding:1px 7px;cursor:pointer;line-height:1.5}
+.pw-pin:hover{color:var(--accent-d);border-color:var(--accent)}
+.pw-bodybtn{display:block;width:100%;text-align:left;border:none;background:transparent;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer}
+.pw-namerow{display:flex;align-items:center;gap:8px;min-width:0}
+.pw-pname{font-weight:650;font-size:14px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pw-pcat{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pw-stats{display:grid;grid-template-columns:repeat(3,1fr);background:var(--surface2);border-radius:9px;padding:6px 0;margin:7px 0 6px;text-align:center}
+.pw-stats b{display:block;font-size:16px;line-height:1.25}
+.pw-stats span{display:block;font-size:10.5px;color:var(--mut);margin-top:1px}
+.pw-pills{display:flex;gap:5px;flex-wrap:nowrap;align-items:center;height:24px;min-height:24px;overflow:hidden;margin-bottom:4px}
+.pw-urgwrap{min-height:42px;display:flex;flex-direction:column;justify-content:flex-start}
+.pw-urg{font-size:11.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.7;border-top:1px dashed var(--line2);padding-top:3px;margin-top:2px}
+.pw-foot{margin-top:5px;font-size:11px;color:var(--accent-d);display:flex;justify-content:space-between;align-items:center}
+.pw-panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 16px 18px;position:sticky;top:84px;max-height:calc(100vh - 104px);overflow:auto}
+.pw-panel .task:first-of-type{margin-top:6px}
+@media(max-width:1220px){.pw-layout{grid-template-columns:1fr}.pw-panel{position:static;max-height:none}}
+@media(pointer:coarse){.pw-handle{display:none}}
+@media(max-width:640px){
+  .pw-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .pw-card{padding:8px 9px 9px;border-radius:12px}
+  .pw-stats{padding:4px 0;margin:5px 0 4px}.pw-stats b{font-size:15px}.pw-stats span{font-size:10px}
+  .pw-urg{font-size:11px}.pw-urgwrap{min-height:40px}
+  .pw-pin{font-size:10.5px;padding:1px 6px}
+}
+@media(prefers-reduced-motion:reduce){.pw-card{transition:none}}
 </style>
 </head>
 <body>
@@ -533,7 +592,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 
 <script>
 let DATA=null,VIEW='people',TOKEN=localStorage.getItem('wb_token')||'',ROLE='',setupShown=false,nid=0,QUERY='',F={owner:'',cat:'',status:''},SORT='pri',ENTER=true;
-const APP_VERSION='V1.6 (2026-12-25)';
+const APP_VERSION='V1.10 (2026-12-25)';
 let BOARD_COLLAPSED={done:true},NODES_OPEN={};
 const PEOPLE_DONE_OPEN={};
 let ADMIN_SHOW_DONE=false;
@@ -547,7 +606,7 @@ function saveFilters(){try{localStorage.setItem('wb_filters',JSON.stringify({q:Q
 function saveBoardFold(){try{localStorage.setItem('wb_board_collapsed',JSON.stringify(BOARD_COLLAPSED));}catch(e){}}
 function newKey(){try{return crypto.randomUUID()}catch(e){return 'k-'+Date.now()+'-'+Math.random().toString(36).slice(2)}}
 function resetFilters(){QUERY='';F={owner:'',cat:'',status:''};SORT='pri';try{localStorage.removeItem('wb_filters')}catch(e){}const q=document.getElementById('q');if(q)q.value='';}
-function resetClientSession(){DATA=null;ROLE='';setupShown=false;CMT_TASK=null;UNREAD_CMT={};for(const k in SESSION_FRESH)delete SESSION_FRESH[k];remCache=[];TASK_OPEN_SEQ++;clearTaskLock();NODES_OPEN={};TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';CMT_SUBMITTING=false;MODAL_OPEN=null;MODAL_FOCUS=null;document.querySelectorAll('.modal.on').forEach(m=>m.classList.remove('on'));setBackgroundInert(false);resetFilters();ADMIN_SHOW_DONE=false;}
+function resetClientSession(){DATA=null;ROLE='';setupShown=false;CMT_TASK=null;UNREAD_CMT={};ASSIGN_UNREAD={};for(const k in SESSION_FRESH)delete SESSION_FRESH[k];for(const k in SESSION_ASSIGN)delete SESSION_ASSIGN[k];remCache=[];TASK_OPEN_SEQ++;clearTaskLock();NODES_OPEN={};TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';CMT_SUBMITTING=false;MODAL_OPEN=null;MODAL_FOCUS=null;document.querySelectorAll('.modal.on').forEach(m=>m.classList.remove('on'));setBackgroundInert(false);resetFilters();ADMIN_SHOW_DONE=false;}
 const S={todo:'待开始',doing:'进行中',review:'待验收',done:'已完成'};
 function esc(s){return (s==null?'':String(s)).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]))}
 function api(path,opt){opt=opt||{};opt.headers=Object.assign({'Content-Type':'application/json'},opt.headers||{});if(TOKEN)opt.headers['Authorization']='Bearer '+TOKEN;return fetch(path,opt).then(async r=>{if(r.status===401){needLogin();throw new Error('登录失效')}const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||('请求失败 '+r.status));e.code=d.code;e.lock=d.lock;e.status=r.status;throw e}return d})}
@@ -560,8 +619,26 @@ function enterApp(){login.style.display='none';hd.style.display='flex';mn.style.
 function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-block':'none';btnTask.style.display='inline-block';btnAppr.style.display='inline-block';tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';if(!boss&&VIEW==='admin')setView('people')}
 function apprCount(){return (DATA&&DATA.approvals||[]).length}
 function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;const ru=(DATA&&DATA.appr_result_unread)||0;if(ROLE==='boss'){el.textContent='🗂 待审批'+(apprCount()?('（'+apprCount()+'）'):'');el.classList.remove('appr-unread');return}el.innerHTML=ru>0?'<i class="urdot" aria-hidden="true"></i> 我的申请（新结果 '+ru+'）':'🗂 我的申请';el.classList.toggle('appr-unread',ru>0)}
-function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;UNREAD_CMT=d.unread_comments||{};ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();refreshApprBtn();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
-function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';VIEW=v;ENTER=true;document.querySelectorAll('.tab,.bn,.rn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render()}
+function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;UNREAD_CMT=d.unread_comments||{};ASSIGN_UNREAD=d.assign_unread||{};ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();refreshApprBtn();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
+// 三处视图切换条（顶部页签 / 左侧栏 / 手机底部导航）共用滑动选中指示器
+const SEG_WRAPS=[['.segmented','.tab'],['#bottomnav','.bn'],['#railnav','.rn']];
+function syncSegInds(){
+  SEG_WRAPS.forEach(([ws,is])=>{
+    const wrap=document.querySelector(ws);if(!wrap)return;
+    let ind=wrap.querySelector(':scope > .seg-ind');
+    const act=wrap.querySelector(is+'.on');
+    if(!act||!act.offsetParent){if(ind)ind.classList.remove('show');return}
+    if(!ind){ind=document.createElement('span');ind.className='seg-ind';ind.setAttribute('aria-hidden','true');wrap.appendChild(ind)}
+    const wr=wrap.getBoundingClientRect(),ar=act.getBoundingClientRect(),under=wrap.classList.contains('segmented');
+    ind.classList.add('show');
+    ind.style.width=Math.round(ar.width)+'px';
+    if(!under)ind.style.height=Math.round(ar.height)+'px';
+    ind.style.transform=`translate(${Math.round(ar.left-wr.left+wrap.scrollLeft)}px,${under?0:Math.round(ar.top-wr.top)}px)`;
+  });
+}
+let SEG_RO=null;
+window.addEventListener('resize',()=>{if(SEG_RO)cancelAnimationFrame(SEG_RO);SEG_RO=requestAnimationFrame(syncSegInds)});
+function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';VIEW=v;ENTER=true;document.querySelectorAll('.tab,.bn,.rn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render();syncSegInds()}
 function toggleRail(){const c=document.body.classList.toggle('rail-collapsed');try{localStorage.setItem('wb_rail_collapsed',c?'1':'0')}catch(e){}const b=document.querySelector('.railfold');if(b)b.setAttribute('title',c?'展开筛选面板':'收起筛选面板')}
 function navKey(e,v){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();setView(v,e.currentTarget)}}
 function mName(id){const m=(DATA&&DATA.members||[]).find(x=>x.id===id);return m?m.name:''}
@@ -581,37 +658,129 @@ function render(){const{today,members}=DATA;const all=DATA.tasks;const tasks=sor
   const qc=document.getElementById('qcount'),qx=document.getElementById('qclear');
   if(active){qc.textContent='显示 '+tasks.length+' / 共 '+all.length+' 项';if(qx)qx.style.display='inline-block';}else{qc.textContent='';if(qx)qx.style.display='none';}
   if(VIEW==='people')renderPeople(members.filter(m=>m.active!==false&&(ROLE==='boss'||m.id===DATA.me)),tasks,today);else if(VIEW==='board')renderBoard(tasks,today);else if(ROLE==='boss')renderAdmin(tasks);else{VIEW='people';renderPeople(members.filter(m=>m.id===DATA.me),tasks,today)}
-  if(ENTER){app.classList.remove('anim-in');void app.offsetWidth;app.classList.add('anim-in');ENTER=false;}else{app.classList.remove('anim-in')}refreshUnreadUI()}
+  if(ENTER){app.classList.remove('anim-in');void app.offsetWidth;app.classList.add('anim-in');ENTER=false;}else{app.classList.remove('anim-in')}refreshUnreadUI();syncSegInds()}
 
+let PEOPLE_MODE='wall',PEOPLE_ORDER=[],PEOPLE_SORT_MODE='manual',PEOPLE_FOCUS_ID=null,LAST_RENDER_TASKS=[],LAST_TD='';
+try{
+  const pm=localStorage.getItem('wb_people_layout');if(pm==='full'||pm==='wall')PEOPLE_MODE=pm;
+  const ps=localStorage.getItem('wb_people_sort');if(ps==='risk'||ps==='manual')PEOPLE_SORT_MODE=ps;
+  const po=JSON.parse(localStorage.getItem('wb_people_order')||'[]');if(Array.isArray(po))PEOPLE_ORDER=po.map(Number).filter(n=>Number.isInteger(n)&&n>0);
+  const pf=+localStorage.getItem('wb_people_focus');if(pf>0)PEOPLE_FOCUS_ID=pf;
+}catch(e){}
+function memberStats(m,tasks,td){
+  const myT=tasks.filter(t=>(t.owners||[]).includes(m.id)||(t.collaborators||[]).includes(m.id)||t.nodes.some(n=>n.member_id===m.id));
+  const myN=myT.flatMap(t=>t.nodes.filter(n=>n.member_id===m.id));
+  const coord=myT.filter(t=>!t.nodes.some(n=>n.member_id===m.id));
+  const openN=myT.filter(t=>t.status!=='done').flatMap(t=>t.nodes.filter(n=>n.member_id===m.id));
+  const undone=openN.filter(n=>!n.done).length+coord.filter(t=>t.status!=='done').length;
+  const ov=openN.filter(n=>!n.done&&n.due_date&&n.due_date<td).length+coord.filter(t=>t.status!=='done'&&!isClosing(t)&&t.due_date&&t.due_date<td).length;
+  const pg=myN.length?Math.round(myN.filter(n=>n.done).length/myN.length*100):0;
+  return {myT,undone,ov,pg};
+}
+// 与原有全明细视图完全共用的成员卡片主体（保证下钻面板里勾选、提示、代完结、归档功能完全一致）
+function peopleMemberBody(m,tasks,td){
+  const s=memberStats(m,tasks,td),myT=s.myT;
+  let h=`<div class="mhead" style="margin-bottom:10px"><div class="avatar" style="background:${m.color}">${esc((m.name||'')[0])}</div><div><div class="mname">${esc(m.name)} ${m.role==='boss'?'<span class="tag">负责人</span>':''}</div><div class="mcat">${esc(m.category||'')}</div></div></div>`;
+  h+=`<div class="stats"><div><b>${s.undone}</b><span>待办</span></div><div><b style="color:${s.ov?'var(--over)':'inherit'}">${s.ov}</b><span>逾期</span></div><div><b>${s.pg}%</b><span>完成度</span></div></div><div class="bar2"><i style="width:${s.pg}%"></i></div>`;
+  if(m.id===DATA.me)h+=draftCards();
+  if(!myT.length&&!publishDrafts().length)h+='<div class="empty">暂无任务</div>';
+  const blockFor=t=>{const ns=t.nodes.filter(n=>n.member_id===m.id);
+    if(ns.length)return taskBlock(t,ns,td,'',t.status!=='done'?t.nodes.filter(n=>!n.done&&n.member_id!==m.id):[]);
+    return taskBlock(t,t.nodes,td,(t.owners||[]).includes(m.id)?'主办':'协作');
+  };
+  myT.filter(t=>t.status!=='done').forEach(t=>{h+=blockFor(t)});
+  const doneT=myT.filter(t=>t.status==='done').sort((a,b)=>String(b.completed_at||'').localeCompare(String(a.completed_at||''))||(b.id-a.id));
+  if(doneT.length){const open=!!PEOPLE_DONE_OPEN[m.id];
+    h+=`<div class="archhd" role="button" tabindex="0" data-arch="${m.id}" aria-expanded="${open}" aria-label="已完成 ${doneT.length} 项，点击${open?'收起':'展开'}" onclick="togglePeopleDone(${m.id})" onkeydown="archKey(event,${m.id})"><span>已完成</span><em>（${doneT.length}）</em><span class="foldchev">▾</span></div><div class="arch-body ${open?'':'collapsed'}" id="archBody-${m.id}" ${open?'':'inert aria-hidden="true"'}><div class="arch-inner">`;
+    doneT.forEach(t=>{h+=blockFor(t)});
+    h+='</div></div>';
+  }
+  return h;
+}
+function peopleModeSegHtml(){return `<div class="pw-seg" role="group" aria-label="人员视图显示模式"><button type="button" class="${PEOPLE_MODE==='wall'?'on':''}" aria-pressed="${PEOPLE_MODE==='wall'}" onclick="setPeopleLayout('wall')">紧凑卡墙</button><button type="button" class="${PEOPLE_MODE==='full'?'on':''}" aria-pressed="${PEOPLE_MODE==='full'}" onclick="setPeopleLayout('full')">全明细视图</button></div>`}
 function renderPeople(members,tasks,td){
-  let h='<div class="grid">';
-  members.forEach(m=>{
-    const myT=tasks.filter(t=>(t.owners||[]).includes(m.id)||(t.collaborators||[]).includes(m.id)||t.nodes.some(n=>n.member_id===m.id));
-    const myN=myT.flatMap(t=>t.nodes.filter(n=>n.member_id===m.id));
-    const coord=myT.filter(t=>!t.nodes.some(n=>n.member_id===m.id));
-    const openN=myT.filter(t=>t.status!=='done').flatMap(t=>t.nodes.filter(n=>n.member_id===m.id));
-    const undone=openN.filter(n=>!n.done).length+coord.filter(t=>t.status!=='done').length;
-    const ov=openN.filter(n=>!n.done&&n.due_date&&n.due_date<td).length+coord.filter(t=>t.status!=='done'&&!isClosing(t)&&t.due_date&&t.due_date<td).length;
-    const pg=myN.length?Math.round(myN.filter(n=>n.done).length/myN.length*100):0;
-    h+=`<div class="card"><div class="mhead"><div class="avatar" style="background:${m.color}">${esc((m.name||'')[0])}</div><div><div class="mname">${esc(m.name)} ${m.role==='boss'?'<span class="tag">负责人</span>':''}</div><div class="mcat">${esc(m.category||'')}</div></div></div>`;
-    h+=`<div class="stats"><div><b>${undone}</b><span>待办</span></div><div><b style="color:${ov?'var(--over)':'inherit'}">${ov}</b><span>逾期</span></div><div><b>${pg}%</b><span>完成度</span></div></div><div class="bar2"><i style="width:${pg}%"></i></div>`;
-    if(m.id===DATA.me)h+=draftCards();
-    if(!myT.length&&!publishDrafts().length)h+='<div class="empty">暂无任务</div>';
-    const blockFor=t=>{const ns=t.nodes.filter(n=>n.member_id===m.id);
-      if(ns.length)return taskBlock(t,ns,td,'',t.status!=='done'?t.nodes.filter(n=>!n.done&&n.member_id!==m.id):[]);
-      return taskBlock(t,t.nodes,td,(t.owners||[]).includes(m.id)?'主办':'协作');
-    };
-    myT.filter(t=>t.status!=='done').forEach(t=>{h+=blockFor(t)});
-    const doneT=myT.filter(t=>t.status==='done').sort((a,b)=>String(b.completed_at||'').localeCompare(String(a.completed_at||''))||(b.id-a.id));
-    if(doneT.length){const open=!!PEOPLE_DONE_OPEN[m.id];
-      h+=`<div class="archhd" role="button" tabindex="0" data-arch="${m.id}" aria-expanded="${open}" aria-label="已完成 ${doneT.length} 项，点击${open?'收起':'展开'}" onclick="togglePeopleDone(${m.id})" onkeydown="archKey(event,${m.id})"><span>已完成</span><em>（${doneT.length}）</em><span class="foldchev">▾</span></div><div class="arch-body ${open?'':'collapsed'}" id="archBody-${m.id}" ${open?'':'inert aria-hidden="true"'}><div class="arch-inner">`;
-      doneT.forEach(t=>{h+=blockFor(t)});
-      h+='</div></div>';
-    }
-    h+='</div>';
-  });
+  LAST_RENDER_TASKS=tasks;LAST_TD=td;
+  if(ROLE==='boss'&&PEOPLE_MODE==='wall')return renderPeopleWall(members,tasks,td);
+  let h=ROLE==='boss'?`<div class="pw-bar">${peopleModeSegHtml()}<span class="pw-barhint">全明细视图：展示每位成员的全部任务明细</span></div>`:'';
+  h+='<div class="grid">';
+  members.forEach(m=>{h+=`<div class="card" data-people-full="${m.id}">${peopleMemberBody(m,tasks,td)}</div>`});
   app.innerHTML=h+'</div>';
 }
+function savePeoplePrefs(){
+  try{localStorage.setItem('wb_people_layout',PEOPLE_MODE);localStorage.setItem('wb_people_sort',PEOPLE_SORT_MODE);localStorage.setItem('wb_people_order',JSON.stringify(PEOPLE_ORDER));if(PEOPLE_FOCUS_ID)localStorage.setItem('wb_people_focus',String(PEOPLE_FOCUS_ID))}catch(e){}
+}
+function orderedPeopleMembers(members,tasks,td){
+  const idx={};PEOPLE_ORDER.forEach((id,i)=>{idx[+id]=i});
+  const list=members.map((m,i)=>({m,i,mi:idx[m.id]!==undefined?idx[m.id]:100000+i,st:memberStats(m,tasks,td)}));
+  if(PEOPLE_SORT_MODE==='risk')list.sort((a,b)=>(b.st.ov-a.st.ov)||(b.st.undone-a.st.undone)||(a.mi-b.mi)||(a.i-b.i));
+  else list.sort((a,b)=>a.mi-b.mi||a.i-b.i);
+  return list.map(x=>x.m);
+}
+function memberUrgentPreview(myT,td){
+  const pr={'高':0,'中':1,'低':2};
+  const rank=t=>{const tg=taskDueTag(t,td);const days=t.due_date?daydiff(t.due_date,td):999;return tg?tg.c==='p-over'?[0,-days]:tg.c==='p-today'?[1,0]:[2,days]:[3,days]};
+  return myT.filter(t=>t.status!=='done').map(t=>({t,k:rank(t)})).sort((a,b)=>{
+    for(let i=0;i<2;i++)if(a.k[i]!==b.k[i])return a.k[i]-b.k[i];
+    const da=a.t.due_date||'9999',db=b.t.due_date||'9999';if(da!==db)return da<db?-1:1;
+    return (pr[a.t.priority]||1)-(pr[b.t.priority]||1);
+  }).slice(0,2).map(x=>x.t);
+}
+function renderPeopleWall(members,tasks,td){
+  const ordered=orderedPeopleMembers(members,tasks,td);
+  if(!ordered.length){app.innerHTML='<div class="empty">暂无启用成员</div>';return}
+  if(!ordered.some(m=>m.id===PEOPLE_FOCUS_ID))PEOPLE_FOCUS_ID=ordered[0].id;
+  const sortSeg=`<div class="pw-seg" role="group" aria-label="人员排序方式"><button type="button" class="${PEOPLE_SORT_MODE==='manual'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='manual'}" onclick="setPeopleSort('manual')">我的顺序</button><button type="button" class="${PEOPLE_SORT_MODE==='risk'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='risk'}" onclick="setPeopleSort('risk')">按风险排</button></div><button type="button" class="mini ghost" onclick="resetPeopleOrder()">恢复默认</button>`;
+  let h=`<div class="pw-bar">${peopleModeSegHtml()}${sortSeg}<span class="pw-barhint">点卡片看明细 · 拖 ⠿ 或点 ↑ 调整顺序</span></div>`;
+  h+='<div class="pw-layout"><div class="pw-grid">';
+  ordered.forEach(m=>{
+    const st=memberStats(m,tasks,td),sel=m.id===PEOPLE_FOCUS_ID;
+    let uc=0;st.myT.forEach(t=>{const u=UNREAD_CMT&&UNREAD_CMT[t.id];if(u&&u.count)uc+=u.count});
+    const pill=uc>0?`<span class="cmtbadge unread" style="margin-left:0"><i class="urdot" aria-hidden="true"></i>未读 ${uc}</span>`:'<span style="font-size:11px;color:var(--mut)">无未读沟通</span>';
+    const urg=memberUrgentPreview(st.myT,td).map(t=>{const tg=taskDueTag(t,td);const col=tg&&tg.c==='p-over'?'var(--over)':tg&&tg.c==='p-today'?'#8a6524':'var(--mut)';return `<div class="pw-urg"><span style="color:${col};font-weight:600;margin-right:5px">${tg?esc(tg.t):'进行中'}</span>${esc(t.title)}</div>`}).join('');
+    h+=`<div class="pw-card ${sel?'sel':''}" data-people-card="${m.id}"><div class="pw-toprow"><span class="pw-handle" draggable="true" data-pdrag="${m.id}" title="按住拖动排序（手动模式）" aria-hidden="true">⠿</span><span style="font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.category||'')}</span><button type="button" class="pw-pin" aria-label="将 ${esc(m.name)} 置顶" title="置顶该成员（手机可点）" onclick="event.stopPropagation();pinPeopleMember(${m.id})">↑ 置顶</button></div><button type="button" class="pw-bodybtn" aria-pressed="${sel}" onclick="focusPeopleMember(${m.id},true)"><div class="pw-namerow"><div class="avatar" style="background:${m.color};width:30px;height:30px;font-size:13px;flex:none">${esc((m.name||'')[0])}</div><div style="min-width:0"><span class="pw-pname">${esc(m.name)}</span> ${m.role==='boss'?'<span class="tag" style="margin-left:4px">负责人</span>':''}</div></div><div class="pw-stats"><div><b style="color:${st.ov?'var(--over)':'var(--ink)'}">${st.ov}</b><span>逾期</span></div><div><b>${st.undone}</b><span>待办</span></div><div><b>${st.pg}%</b><span>完成度</span></div></div><div class="pw-pills">${pill}</div><div class="pw-urgwrap">${urg||'<div class="pw-urg" style="color:var(--mut)">暂无进行中的事项</div>'}</div><div class="pw-foot"><span>查看全部 ›</span><span>${sel?'正在查看':''}</span></div></button></div>`;
+  });
+  const focusM=ordered.find(m=>m.id===PEOPLE_FOCUS_ID)||ordered[0];
+  h+=`</div><div class="pw-panel" id="peopleFocusPanel" data-focus-mid="${focusM.id}">${peopleMemberBody(focusM,tasks,td)}</div></div>`;
+  app.innerHTML=h;
+}
+function setPeopleLayout(m){PEOPLE_MODE=m==='full'?'full':'wall';savePeoplePrefs();render()}
+// FLIP 归位动效：先记录旧位置 → 重排渲染 → 反向位移 → 下一帧放开过渡滑到新位（减少动态偏好时直接跳过）
+function flipPeopleGrid(mutate){
+  const first=new Map();
+  document.querySelectorAll('.pw-card[data-people-card]').forEach(c=>first.set(c.getAttribute('data-people-card'),c.getBoundingClientRect()));
+  mutate();
+  if(reduceMotion())return;
+  document.querySelectorAll('.pw-card[data-people-card]').forEach(c=>{
+    const f=first.get(c.getAttribute('data-people-card'));if(!f)return;
+    const l=c.getBoundingClientRect();const dx=Math.round(f.left-l.left),dy=Math.round(f.top-l.top);
+    if(!dx&&!dy)return;
+    c.style.transition='none';c.style.transform=`translate(${dx}px,${dy}px)`;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(!c.isConnected)return;
+      c.style.transition='transform .34s var(--ease)';c.style.transform='';c.classList.add('pw-flip');
+      setTimeout(()=>{c.classList.remove('pw-flip');c.style.transition='';},380);
+    }));
+  });
+}
+function setPeopleSort(m){if(PEOPLE_SORT_MODE===m)return;flipPeopleGrid(()=>{PEOPLE_SORT_MODE=m==='risk'?'risk':'manual';savePeoplePrefs();render()})}
+function resetPeopleOrder(){flipPeopleGrid(()=>{PEOPLE_ORDER=[];PEOPLE_SORT_MODE='manual';savePeoplePrefs();render()});toast('已恢复默认人员顺序')}
+function pinPeopleMember(id){flipPeopleGrid(()=>{PEOPLE_ORDER=orderedPeopleIds().filter(x=>x!==+id);PEOPLE_ORDER.unshift(+id);PEOPLE_SORT_MODE='manual';savePeoplePrefs();render()})}
+function orderedPeopleIds(){const ms=DATA&&DATA.members||[];return orderedPeopleMembers(ms.filter(m=>m.active!==false),LAST_RENDER_TASKS||[],DATA?DATA.today:'').map(m=>m.id)}
+let P_DRAG_ID=null,P_DRAG_TARGET=null,P_DRAG_AFTER=false;
+function clearPeopleDragMarks(){document.querySelectorAll('.pw-card.pw-dragging,.pw-card.pw-dropbefore,.pw-card.pw-dropafter').forEach(c=>c.classList.remove('pw-dragging','pw-dropbefore','pw-dropafter'))}
+function applyPeopleDrop(srcId,targetId,after){
+  if(!srcId)return;let arr=orderedPeopleIds().filter(x=>x!==+srcId);let at=targetId?arr.indexOf(+targetId):-1;if(at<0)at=arr.length;else if(after)at+=1;arr.splice(at,0,+srcId);
+  flipPeopleGrid(()=>{PEOPLE_ORDER=arr;PEOPLE_SORT_MODE='manual';savePeoplePrefs();render()});
+}
+app.addEventListener('dragstart',e=>{const h=e.target&&e.target.closest?e.target.closest('[data-pdrag]'):null;if(!h)return;P_DRAG_ID=+h.getAttribute('data-pdrag');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',String(P_DRAG_ID))}catch(_){}const card=h.closest('.pw-card');if(card)setTimeout(()=>card.classList.add('pw-dragging'),0)});
+app.addEventListener('dragover',e=>{if(!P_DRAG_ID)return;const card=e.target&&e.target.closest?e.target.closest('.pw-card'):null;if(!card)return;e.preventDefault();const tid=+card.getAttribute('data-people-card');clearPeopleDragMarks();const src=document.querySelector('.pw-card[data-people-card="'+P_DRAG_ID+'"]');if(src)src.classList.add('pw-dragging');if(tid===P_DRAG_ID)return;const r=card.getBoundingClientRect();P_DRAG_TARGET=tid;P_DRAG_AFTER=(e.clientX-r.left)>r.width/2;card.classList.add(P_DRAG_AFTER?'pw-dropafter':'pw-dropbefore');e.dataTransfer.dropEffect='move'});
+app.addEventListener('drop',e=>{if(!P_DRAG_ID)return;e.preventDefault();const card=e.target&&e.target.closest?e.target.closest('.pw-card'):null;applyPeopleDrop(P_DRAG_ID,card?+card.getAttribute('data-people-card'):null,P_DRAG_AFTER);P_DRAG_ID=null;P_DRAG_TARGET=null;clearPeopleDragMarks()});
+app.addEventListener('dragend',()=>{P_DRAG_ID=null;P_DRAG_TARGET=null;clearPeopleDragMarks()});
+function focusPeopleMember(mid,userClick){
+  const m=(DATA&&DATA.members||[]).find(x=>x.id===+mid);if(!m)return;PEOPLE_FOCUS_ID=+mid;savePeoplePrefs();
+  document.querySelectorAll('.pw-card[data-people-card]').forEach(c=>{const on=+c.getAttribute('data-people-card')===+mid;c.classList.toggle('sel',on);const b=c.querySelector('.pw-bodybtn');if(b)b.setAttribute('aria-pressed',String(on))});
+  const panel=document.getElementById('peopleFocusPanel');
+  if(panel){panel.setAttribute('data-focus-mid',String(m.id));panel.innerHTML=peopleMemberBody(m,LAST_RENDER_TASKS||DATA.tasks,LAST_TD||DATA.today);refreshUnreadUI();if(userClick&&window.innerWidth<=1220){setTimeout(()=>{try{panel.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'start'})}catch(_){}},60)}}}
 function archKey(e,mid){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();togglePeopleDone(mid)}}
 function togglePeopleDone(mid){PEOPLE_DONE_OPEN[mid]=!PEOPLE_DONE_OPEN[mid];const open=!!PEOPLE_DONE_OPEN[mid];document.querySelectorAll('.archhd[data-arch="'+mid+'"]').forEach(hd=>{hd.setAttribute('aria-expanded',String(open));const al=hd.getAttribute('aria-label');if(al)hd.setAttribute('aria-label',al.replace(/点击(收起|展开)/,'点击'+(open?'收起':'展开')));const body=document.getElementById('archBody-'+mid);if(body){body.classList.toggle('collapsed',!open);if(open){body.removeAttribute('inert');body.removeAttribute('aria-hidden')}else{body.setAttribute('inert','');body.setAttribute('aria-hidden','true')}}});}
 function renderBoard(tasks,td){
@@ -626,7 +795,7 @@ function renderBoard(tasks,td){
       const tg=taskDueTag(t,td);
       const pinBtn=ROLE==='boss'?`<button type="button" class="pinbtn ${t.pinned?'on':''}" title="${t.pinned?'取消置顶':'置顶到本列最前'}" aria-label="${t.pinned?'取消置顶':'置顶到本列最前'}" onclick="event.stopPropagation();togglePin(${t.id},${!t.pinned})">${t.pinned?'★':'☆'}</button>`:'';
       const open=nodeOpenState(t.id,false);const ndone=t.nodes.filter(n=>n.done).length;
-      h+=`<div class="task ${t.pinned?'pinned':''}" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span>${lockPill(t)}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span> `:''}<span class="pill pill-nt">${t.ttype==='collab'?'协作':'独立'}</span></span></div><span class="task-actions">${pinBtn}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${t.nodes.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},false)"><span class="foldchev">▾</span>节点 ${ndone}/${t.nodes.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">暂无节点 · 待细化分工</li>'}</ul></div></div>`
+      h+=`<div class="task ${t.pinned?'pinned':''}" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span>${lockPill(t)}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span> `:''}<span class="pill pill-nt">${t.ttype==='collab'?'协作':'独立'}</span></span></div><span class="task-actions">${pinBtn}${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${t.nodes.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},false)"><span class="foldchev">▾</span>节点 ${ndone}/${t.nodes.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">暂无节点 · 待细化分工</li>'}</ul></div></div>`
     });
     h+='</div></div></div>';
   });
@@ -652,10 +821,10 @@ function renderAdmin(list){
   app.innerHTML=h;
 }
 function toggleAdminDone(){ADMIN_SHOW_DONE=!ADMIN_SHOW_DONE;render();}
-function taskBlock(t,ns,td,role,rest){const tg=taskDueTag(t,td);const rp=role?`<span class="pill p-role">${role}</span>`:'';const open=nodeOpenState(t.id,true);const ndone=ns.filter(n=>n.done).length;const all=t.nodes||[];const cnt=all.length!==ns.length?`节点 ${ndone}/${ns.length} · 全任务 ${all.filter(n=>n.done).length}/${all.length}`:`节点 ${ndone}/${ns.length}`;const body=ns.length?ns.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">该任务暂无具体节点 · 待细化分工</li>';const hint=rest&&rest.length?`<div class="resthint"><span>另有 ${rest.length} 个节点未勾选：${rest.slice(0,3).map(n=>'<b>'+esc(mName(n.member_id))+'</b>「'+esc(n.name)+'」').join('、')}${rest.length>3?' 等':''} · 全部勾选后自动归档</span>${ROLE==='boss'?`<button type="button" class="mini ghost restbtn" data-force-close="${t.id}" onclick="event.stopPropagation();forceCloseTask(${t.id})">直接完结</button>`:''}</div>`:'';return `<div class="task" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span>${lockPill(t)}${rp}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</span></div><span class="task-actions"><button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="${cnt}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},true)"><span class="foldchev">▾</span>${cnt}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${body}</ul></div>${hint}</div>`}
+function taskBlock(t,ns,td,role,rest){const tg=taskDueTag(t,td);const rp=role?`<span class="pill p-role">${role}</span>`:'';const open=nodeOpenState(t.id,true);const ndone=ns.filter(n=>n.done).length;const all=t.nodes||[];const cnt=all.length!==ns.length?`节点 ${ndone}/${ns.length} · 全任务 ${all.filter(n=>n.done).length}/${all.length}`:`节点 ${ndone}/${ns.length}`;const body=ns.length?ns.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">该任务暂无具体节点 · 待细化分工</li>';const hint=rest&&rest.length?`<div class="resthint"><span>另有 ${rest.length} 个节点未勾选：${rest.slice(0,3).map(n=>'<b>'+esc(mName(n.member_id))+'</b>「'+esc(n.name)+'」').join('、')}${rest.length>3?' 等':''} · 全部勾选后自动归档</span>${ROLE==='boss'?`<button type="button" class="mini ghost restbtn" data-force-close="${t.id}" onclick="event.stopPropagation();forceCloseTask(${t.id})">直接完结</button>`:''}</div>`:'';return `<div class="task" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span>${lockPill(t)}${rp}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</span></div><span class="task-actions">${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="${cnt}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},true)"><span class="foldchev">▾</span>${cnt}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${body}</ul></div>${hint}</div>`}
 function rowKey(e,id){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(id)}}
 function nodeRow(n,td,t){const tg=nodeDueTag(n,t,td);const mine=(ROLE==='boss'||n.member_id===DATA.me);
-  return `<li class="node ${n.done?'done':''} ${mine?'':'lock'}"><input type="checkbox" aria-label="完成节点：${esc(n.name)}" ${n.done?'checked':''} ${mine?'':'disabled'} onchange="toggle(${n.id},this.checked)"><span>${esc(n.name)}</span><span class="tag">${esc(mName(n.member_id))}</span>${n.done&&n.closed_via==='boss_force'?'<span class="closedvia-tag" title="由负责人「直接完结」代为置为完成，非本人勾选">代完结</span>':''}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</li>`}
+  return `<li class="node ${n.done?'done':''} ${mine?'':'lock'}${isSessionNewAssign(n)?' new-assign':''}"><input type="checkbox" aria-label="完成节点：${esc(n.name)}" ${n.done?'checked':''} ${mine?'':'disabled'} onchange="toggle(${n.id},this.checked)"><span>${esc(n.name)}</span>${isSessionNewAssign(n)?'<span class="newassign-tag">新派</span>':''}<span class="tag">${esc(mName(n.member_id))}</span>${n.done&&n.closed_via==='boss_force'?'<span class="closedvia-tag" title="由负责人「直接完结」代为置为完成，非本人勾选">代完结</span>':''}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</li>`}
 function toggle(id,done){const t=(DATA&&DATA.tasks||[]).find(x=>(x.nodes||[]).some(n=>+n.id===+id));const tid=t?t.id:null;const node=t?(t.nodes||[]).find(n=>+n.id===+id):null;
  api('/api/node/toggle',{method:'POST',body:JSON.stringify({id,done})}).then(d=>{
   if(d&&d.pending){toast(d.kind==='reopen'?'该任务已完结，重开节点需负责人确认，已提交「重开」申请，待审批后生效。':'全部节点已完成。该任务涉及其他协作人，已自动提交「完结」申请，待负责人审批后归档。');return load(true)}
@@ -803,6 +972,14 @@ function cmtBadgeInner(t){const u=UNREAD_CMT&&UNREAD_CMT[t.id];const n=t.comment
 let CMT_TASK=null,CMT_FRESH_SINCE=null;
 // 会话内记录每个任务首次打开时的新评论分界时间：关闭详情再打开仍保留「新」标记，刷新/登出才按已读处理
 const SESSION_FRESH={};
+// 新分派/改派提醒：与评论同理，游标存服务端 node_assign:<mid>；SESSION_ASSIGN 保留会话内节点「新派」高亮
+let ASSIGN_UNREAD={};
+const SESSION_ASSIGN={};
+function assignSlot(t){return `<span class="aslot" data-assign-slot="${t.id}">${assignBadgeInner(t)}</span>`}
+function assignBadgeInner(t){const u=ASSIGN_UNREAD&&ASSIGN_UNREAD[t.id];return (u&&u.count>0)?`<button type="button" class="mini assign-btn" aria-label="有 ${u.count} 个新分派给你的节点，点击查看" title="新分派给你的节点，点击查看" onclick="event.stopPropagation();openDetail(${t.id},false,true)">新派 ${u.count}</button>`:''}
+function refreshAssignUI(){const byId={};if(DATA&&DATA.tasks)DATA.tasks.forEach(t=>{byId[t.id]=t});document.querySelectorAll('[data-assign-slot]').forEach(el=>{const t=byId[+el.getAttribute('data-assign-slot')];if(t)el.innerHTML=assignBadgeInner(t)})}
+function isSessionNewAssign(n){const fs=SESSION_ASSIGN[n.task_id];if(fs==null||n.done||!DATA||+n.member_id!==+DATA.me)return false;if(n.assigned_by!=null&&+n.assigned_by===+DATA.me)return false;const ts=n.assigned_at?(Date.parse(n.assigned_at)||0):0;return ts>fs}
+function markTaskAssignSeen(id,seenAtMs){if(ASSIGN_UNREAD[id]){delete ASSIGN_UNREAD[id];refreshAssignUI()}CMT_READ_INFLIGHT++;api('/api/node-assign/read',{method:'POST',body:JSON.stringify({task_id:id,seen_at:seenAtMs||Date.now()})}).catch(()=>{pollUnread()}).finally(()=>{CMT_READ_INFLIGHT=Math.max(0,CMT_READ_INFLIGHT-1)})}
 function fmtTime(s){try{const d=new Date(s);return d.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}catch{return String(s||'').slice(0,16).replace('T',' ');}}
 function unreadTotal(){return Object.keys(UNREAD_CMT||{}).reduce((s,k)=>s+((UNREAD_CMT[k]&&UNREAD_CMT[k].count)||0),0)}
 function refreshUnreadUI(){
@@ -812,6 +989,7 @@ function refreshUnreadUI(){
   const byId={};if(DATA&&DATA.tasks)DATA.tasks.forEach(t=>{byId[t.id]=t});
   document.querySelectorAll('[data-cmt-slot]').forEach(el=>{const t=byId[+el.getAttribute('data-cmt-slot')];if(t)el.innerHTML=cmtBadgeInner(t)});
   if(typeof MODAL_OPEN!=='undefined'&&MODAL_OPEN==='mUnread')renderUnreadList();
+  refreshAssignUI();
 }
 function openUnreadCmt(){openBox('mUnread');renderUnreadList()}
 function renderUnreadList(){
@@ -829,7 +1007,7 @@ function pollUnread(){
   return api('/api/comments/unread').then(d=>{
     // 有标记已读请求尚在写库途中时不覆盖本地 UNREAD_CMT，避免红点被旧快照短暂打回（闪烁回跳）
     if(CMT_READ_INFLIGHT>0)return;
-    UNREAD_CMT=(d&&d.unread)||{};const totals=(d&&d.totals)||{};
+    UNREAD_CMT=(d&&d.unread)||{};ASSIGN_UNREAD=(d&&d.assign_unread)||{};const totals=(d&&d.totals)||{};
     if(DATA&&DATA.tasks){DATA.tasks.forEach(t=>{if(totals[t.id]!==undefined)t.comment_count=totals[t.id]});DATA.appr_result_unread=d.appr_result_unread||0;refreshApprBtn()}
     refreshUnreadUI();
     if(typeof MODAL_OPEN!=='undefined'&&MODAL_OPEN==='mDetail'&&CMT_TASK&&document.getElementById('cmtList'))loadComments(CMT_TASK);
@@ -858,7 +1036,13 @@ function delComment(id){if(!confirm('删除这条沟通记录？'))return;api('/
 function loadActivity(id){api('/api/activity?task_id='+id).then(rows=>{const el=document.getElementById('actList');if(!el)return;
   if(!rows.length){el.innerHTML='<div class="ddesc-empty">暂无动态</div>';return;}
   el.innerHTML=rows.map(a=>`<div class="act"><span class="act-dot"></span><div class="act-b"><b>${esc(a.actor||'系统')}</b> ${esc(a.action)}<span class="act-t">${fmtTime(a.created_at)}</span></div></div>`).join('');}).catch(()=>{const el=document.getElementById('actList');if(el)el.innerHTML='<div class="ddesc-empty">—</div>';});}
-function openDetail(id,fromUnread){const t=DATA.tasks.find(x=>x.id===id);if(!t)return;
+function openDetail(id,fromUnread,fromAssign,synced){
+  const uAs=ASSIGN_UNREAD[id];const curAsFresh=uAs?(uAs.since||0):null;const asLastMs=uAs?(Date.parse(uAs.last_at)||Date.now()):null;
+  if(SESSION_ASSIGN[id]==null){if(curAsFresh!==null)SESSION_ASSIGN[id]=curAsFresh}else if(curAsFresh!==null&&curAsFresh<SESSION_ASSIGN[id]){SESSION_ASSIGN[id]=curAsFresh}
+  if(uAs)markTaskAssignSeen(id,asLastMs);
+  // 有未读新分派时本地节点数组可能还是旧的（轮询只更新计数）：先拉最新 bootstrap 再渲染详情（synced 保证最多重入一次）
+  if(!synced&&uAs){load(true).then(()=>{if(TOKEN)openDetail(id,fromUnread,fromAssign,true)});return}
+  const t=DATA.tasks.find(x=>x.id===id);if(!t)return;
   const uInfo=UNREAD_CMT[id];const curFresh=uInfo?(uInfo.since||0):null;
   if(SESSION_FRESH[id]==null){if(curFresh!==null)SESSION_FRESH[id]=curFresh}else if(curFresh!==null&&curFresh<SESSION_FRESH[id]){SESSION_FRESH[id]=curFresh}
   const freshSince=SESSION_FRESH[id]===undefined?null:SESSION_FRESH[id];
@@ -884,6 +1068,7 @@ function openDetail(id,fromUnread){const t=DATA.tasks.find(x=>x.id===id);if(!t)r
   h+=`<div class="dfoot">${(ROLE==='boss'||isParticipant(t))&&NEXT[t.status]&&!isClosing(t)?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${ROLE==='boss'?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${(ROLE==='boss'||(t.owners||[]).includes(DATA.me))?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}<button class="ghost" onclick="closeBox('mDetail')">关闭</button></div>`;
   document.getElementById('mDetailBox').innerHTML=h;openBox('mDetail');loadComments(t.id,freshSince);loadActivity(t.id);
   if(fromUnread)setTimeout(()=>{if(MODAL_OPEN!=='mDetail'||CMT_TASK!==t.id)return;const target=document.querySelector('#cmtList .cmt.new')||document.getElementById('cmtList');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
+  else if(fromAssign)setTimeout(()=>{if(MODAL_OPEN!=='mDetail'||CMT_TASK!==t.id)return;const target=document.querySelector('#mDetail .node.new-assign');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
   var _ci=document.getElementById('cmtInput');if(_ci)_ci.onkeydown=function(e){if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();addComment(t.id);}};
 }
 

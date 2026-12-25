@@ -63,14 +63,17 @@ def main():
             page.wait_for_function("() => typeof DATA !== 'undefined' && DATA && DATA.tasks && DATA.isBoss === true", timeout=30000)
             close_setup_if_open(page)
             page.wait_for_timeout(400)
-            scan(page, "负责人人员视图")
+            scan(page, "负责人人员视图（紧凑卡墙）")
             if page.locator("#app .task .clkrow").count():
                 page.locator("#app .task .clkrow").first.click()
                 page.wait_for_selector("#mDetail.on", timeout=10000)
-                page.wait_for_timeout(500)
-                scan(page, "任务详情弹层", "#mDetail")
-                page.keyboard.press("Escape")
-                page.wait_for_function("() => !document.getElementById('mDetail').classList.contains('on')", timeout=5000)
+            else:
+                page.evaluate("() => { const t = DATA.tasks.find(x => x.status !== 'done') || DATA.tasks[0]; if (t) openDetail(t.id); }")
+                page.wait_for_selector("#mDetail.on", timeout=10000)
+            page.wait_for_timeout(500)
+            scan(page, "任务详情弹层", "#mDetail")
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => !document.getElementById('mDetail').classList.contains('on')", timeout=5000)
             if page.locator("#tabAdmin").is_visible():
                 page.locator("#tabAdmin").click()
                 page.wait_for_timeout(300)

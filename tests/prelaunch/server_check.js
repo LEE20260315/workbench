@@ -1220,6 +1220,76 @@ async function main() {
       return '代完结标记写入/保留/清除正确；批量已读权限过滤、参数校验、401 通过';
     });
 
+    await test('SRV-32', '新分派/改派提醒：assigned_at 追踪、本人派己豁免、改名不重复骚扰、邮件去重与已读', async () => {
+      // 权限与参数校验
+      eq((await api('POST', '/api/node-assign/read', { body: { task_id: 1, seen_at: Date.now() } })).status, 401, '未登录 401');
+      eq((await api('POST', '/api/node-assign/read', { token: ctx.zhang, body: { task_id: 1 } })).status, 400, '缺 seen_at 400');
+      // 先保证两人已有基线
+      await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      await api('GET', '/api/bootstrap', { token: ctx.li });
+
+      // 负责人建任务：主办张三(2)、协作李四(3)，初始节点给李四，无截止日期
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '新派提醒任务', owners: [2], collaborators: [3], nodes: [{ name: '李四原始节点', member_id: 3 }] } });
+      const tid = add.data.task_id;
+      // 李四对自己执行的新节点有提醒；张三没有（还没派给他的节点）
+      let bl = await api('GET', '/api/bootstrap', { token: ctx.li });
+      ok(bl.data.assign_unread && bl.data.assign_unread[tid] && bl.data.assign_unread[tid].count === 1, '李四有 1 个新派节点提醒');
+      let bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.assign_unread[tid], undefined, '张三暂未收到该节点提醒');
+
+      // 负责人通过 task/update 新增一个节点给张三（模拟「编辑任务里加节点」场景）
+      const curT = bl.data.tasks.find(t => t.id === tid);
+      const nodesPayload = curT.nodes.map(n => ({ id: n.id, name: n.name, member_id: n.member_id, due_date: n.due_date, done: n.done }));
+      nodesPayload.push({ id: null, name: '刚加给张三的节点', member_id: 2, due_date: null, done: false });
+      eq((await api('POST', '/api/task/update', { token: ctx.boss, body: { id: tid, nodes: nodesPayload } })).status, 200, 'task/update 加节点成功');
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      ok(bz.data.assign_unread[tid] && bz.data.assign_unread[tid].count === 1, '张三出现新加节点的未读提醒');
+
+      // 邮件并入：无临期节点也会因「新分派待处理」进入张三提醒
+      const pvZ = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      const zNodes = (pvZ.data.items.find(i => i.member_id === 2) || { entries: [] }).entries.filter(e => e.type === 'node');
+      ok(zNodes.some(e => e.tag === '新分派待处理' && e.node === '刚加给张三的节点'), '邮件提醒含新分派待处理节点');
+
+      // 轮询接口同步 assign_unread
+      const poll = await api('GET', '/api/comments/unread', { token: ctx.zhang });
+      ok(poll.data.assign_unread && poll.data.assign_unread[tid], '轮询接口同步 assign_unread');
+
+      // 只改节点名称/加截止日期不改执行人 → assigned_at 不变（张三标记已读后，再改名称不重复骚扰）
+      const lastAt = Date.parse(bz.data.assign_unread[tid].last_at);
+      eq((await api('POST', '/api/node-assign/read', { token: ctx.zhang, body: { task_id: tid, seen_at: lastAt } })).status, 200, '标记新派已知悉');
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.assign_unread[tid], undefined, '标记已读后新派红点消除');
+      const afterT = (await api('GET', '/api/bootstrap', { token: ctx.boss })).data.tasks.find(t => t.id === tid);
+      const aPayload = afterT.nodes.map(n => ({ id: n.id, name: n.name === '刚加给张三的节点' ? '张三新节点(改名的)' : n.name, member_id: n.member_id, due_date: n.due_date, done: n.done }));
+      await api('POST', '/api/task/update', { token: ctx.boss, body: { id: tid, nodes: aPayload } });
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.assign_unread[tid], undefined, '只改节点名不重新骚扰执行人');
+
+      // 同一节点既是「今天截止」又是「新改派」：邮件内该节点只出现一次（去重）
+      await sleep(15);
+      const reT = (await api('GET', '/api/bootstrap', { token: ctx.boss })).data.tasks.find(t => t.id === tid);
+      const rePayload = reT.nodes.map(n => ({ id: n.id, name: n.name, member_id: n.name === '李四原始节点' ? 2 : n.member_id, due_date: n.name === '李四原始节点' ? TODAY : n.due_date, done: n.done }));
+      await api('POST', '/api/task/update', { token: ctx.boss, body: { id: tid, nodes: rePayload } });
+      const pvZ2 = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      const matchDue = pvZ2.data.items.find(i => i.member_id === 2).entries.filter(e => e.type === 'node' && e.node === '李四原始节点');
+      eq(matchDue.length, 1, '同时临期与新分派的同一节点在提醒中只出现一次');
+      eq(matchDue[0].tag, '今天截止', '优先保留更紧迫的临期标签');
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.assign_unread[tid].count, 1, '改派后新执行人收到改派提醒且按新分派计算');
+      // 执行人直接把这个新分派节点勾完 → 因 !done 条件自动不再亮
+      const newNodeForZ = bz.data.tasks.find(t => t.id === tid).nodes.find(n => n.name === '李四原始节点' && n.member_id === 2);
+      await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: newNodeForZ.id, done: true } });
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.assign_unread[tid], undefined, '节点已被本人完成后不再亮新派提醒');
+
+      // 本人分派给自己的节点不给自己亮红点
+      await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '负责人自建自用节点', owners: [1], nodes: [{ name: '自己派给自己的活', member_id: 1 }] } });
+      const bb = await api('GET', '/api/bootstrap', { token: ctx.boss });
+      eq(Object.values(bb.data.assign_unread).some(u => u && u.count > 0), false, '本人派给自己的节点对自己豁免');
+      await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: tid } });
+      return '新加/改派触发提醒、本人派己豁免、改名不重复、邮件去重、完成后自动消与接口鉴权全通过';
+    });
+
     await test('SRV-26', '登出吊销持久化：token_revoke 写入 settings；重启后的新进程仍拒绝旧令牌（P2-4）', async () => {
       const w = await token('王五', 'wangwu-code');
       eq((await api('GET', '/api/bootstrap', { token: w })).status, 200, '登出前王五令牌可用');
