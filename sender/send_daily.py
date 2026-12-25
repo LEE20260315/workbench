@@ -92,11 +92,13 @@ def render_html(name, today, entries, site):
     groups = OrderedDict()
     for e in entries:
         key = (e.get("cat", "任务"), e.get("task", ""))
-        g = groups.setdefault(key, {"nodes": [], "task_overdue": None, "approvals": []})
+        g = groups.setdefault(key, {"nodes": [], "task_overdue": None, "approvals": [], "comments": []})
         if e.get("type") == "node":
             g["nodes"].append(e)
         elif e.get("type") == "approval":
             g["approvals"].append(e)
+        elif e.get("type") == "comment":
+            g["comments"].append(e)
         else:
             g["task_overdue"] = e
     RED = "#c15b4d"; AMBER = "#b3853f"
@@ -109,9 +111,12 @@ def render_html(name, today, entries, site):
             inner.append("<div style='margin:3px 0;color:%s;font-weight:700;font-size:14px'>整体 %s（你负责）</div>" % (RED, esc(g["task_overdue"]["tag"])))
         for ap in g.get("approvals") or []:
             titles = "、".join([str(x) for x in (ap.get("titles") or [])][:8])
-            inner.append("<div style='margin:6px 0;font-size:14px;color:#3d382f'>· %d 项完结申请待审批<span style='color:%s;font-weight:700;margin-left:8px'>%s</span></div>%s"
+            inner.append("<div style='margin:6px 0;font-size:14px;color:#3d382f'>· %d 项待处理<span style='color:%s;font-weight:700;margin-left:8px'>%s</span></div>%s"
                          % (int(ap.get("count") or 1), RED, esc(ap.get("tag", "")),
                             ("<div style='margin:4px 0 0 14px;font-size:13px;color:#6c675d'>%s</div>" % esc(titles)) if titles else ""))
+        for cm in g.get("comments") or []:
+            inner.append("<div style='margin:6px 0;font-size:14px;color:#3d382f'>· %s 条新沟通意见<span style='color:%s;font-weight:700;margin-left:8px'>最新：%s</span></div>"
+                         % (int(cm.get("count") or 1), AMBER, esc(cm.get("author") or "同事")))
         for n in g["nodes"]:
             sc = RED if n.get("overdue") else AMBER
             inner.append("<div style='margin:6px 0;font-size:14px;color:#3d382f'>· %s<span style='color:%s;font-weight:700;margin-left:8px'>%s</span></div>" % (esc(n["node"]), sc, esc(n["tag"])))
@@ -121,7 +126,7 @@ def render_html(name, today, entries, site):
     site_esc = esc(site)
     btn = ("<div style='margin:22px 0 4px'><a href='%s' style='display:inline-block;padding:13px 24px;"
            "background:#2f6f5f;color:#ffffff;text-decoration:none;border-radius:10px;"
-           "font:600 15px sans-serif'>打开工作台查看 / 勾选完成 →</a></div>" % site_esc)
+            "font:600 15px sans-serif'>打开工作台查看 / 处理 →</a></div>" % site_esc)
     return ("<!doctype html><html><body style=\"margin:0;padding:22px;background:#f4f1ea;"
             "font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif\">"
             "<div style='max-width:560px;margin:0 auto;background:#fffdf8;border:1px solid rgba(34,31,26,.10);"
@@ -131,7 +136,7 @@ def render_html(name, today, entries, site):
             "<b style='color:#221f1a'>%d</b> 项需要你跟进：</div>"
             "<div style='margin-top:16px'>%s</div>%s"
             "<div style='margin-top:18px;padding-top:14px;border-top:1px solid rgba(34,31,26,.10);color:#6c675d;font-size:13px;line-height:1.7'>"
-            "勾选完成后，次日不再提醒该项。<br>若按钮无法点击，请复制此地址到浏览器打开：<br>"
+            "对应事项处理或沟通查看后，次日不再提醒（当天不重复发送）。<br>若按钮无法点击，请复制此地址到浏览器打开：<br>"
             "<a href='%s' style='color:#2f6f5f;font-weight:600;word-break:break-all;font-size:14px'>%s</a></div>"
             "</div></body></html>" % (esc(name), esc(today), len(entries), "".join(cards), btn, site_esc, site_esc))
 
