@@ -15,11 +15,11 @@
 
 <br>
 
-![](https://img.shields.io/badge/version-V1.6-141414?style=flat-square)
+![](https://img.shields.io/badge/version-V1.10-141414?style=flat-square)
 ![](https://img.shields.io/badge/node-%3E%3D20-141414?style=flat-square)
 ![](https://img.shields.io/badge/python-3.x-141414?style=flat-square)
 ![](https://img.shields.io/badge/stack-Node%20%2B%20Supabase-141414?style=flat-square)
-![](https://img.shields.io/badge/regression-31%20%2B%2048%20%2B%2015-141414?style=flat-square)
+![](https://img.shields.io/badge/regression-32%20%2B%2055%20%2B%2015-141414?style=flat-square)
 
 <br>
 
@@ -41,17 +41,17 @@
 
 全器不假框架：**一頁 HTML 為面，一 Node 服務為樞（僅內置模組），Supabase（PostgREST）為簿**，另有純標準庫 Python 發信器一枚，可置於任一常開之機。
 
-<sub>※ 線上實例：<a href="https://8u2e7d4y.qwenwork.host/">8u2e7d4y.qwenwork.host</a>；此倉為源碼與版本歸檔，頁面左上角版本角標（現為 `V1.6 (2026-12-25)`）可驗是否載入最新，配合 Ctrl+F5。</sub>
+<sub>※ 線上實例：<a href="https://8u2e7d4y.qwenwork.host/">8u2e7d4y.qwenwork.host</a>；此倉為源碼與版本歸檔，頁面左上角版本角標（現為 `V1.10 (2026-12-25)`）可驗是否載入最新，配合 Ctrl+F5。</sub>
 
 <br>
 
 ## 覽 <a id="覽"></a>
 
-<sub>※ 下列特點皆見於 V1.6 現行版本。</sub>
+<sub>※ 下列特點皆見於 V1.10 現行版本；頁面與文件一律以角色稱呼，不書真實人名。</sub>
 
 | 號 | 特點 | 要目 |
 |---|---|---|
-| 〇一 | **角色與所見** | 負責人「董理」可觀全員、分派與審批；普通成員只見本人主辦、協作及掛名節點之事。口令以 `scrypt` 加鹽哈希，令牌用 HMAC，登出／改口令之吊銷持久化於 `settings`，重啟不失效 |
+| 〇一 | **角色與所見** | 負責人可觀全員、分派與審批；普通成員只見本人主辦、協作及掛名節點之事。口令以 `scrypt` 加鹽哈希，令牌用 HMAC，登出／改口令之吊銷持久化於 `settings`，重啟不失效 |
 | 〇二 | **節點驅動狀態** | 任務拆為節點；全部節點勾畢，僅涉本人即直接完結，涉他人則自動轉完結申請；取消勾選自動退回。已完結者不再計逾期，歸入「已完成」分組 |
 | 〇三 | **審批閉環** | 人人可發起／刪除／完結；只涉本人直接生效，涉及他人須負責人審批，申請存於 `settings`（`approval:<id>`），無新表新列。批准完結時複核全部節點，未勾畢則返回 409 `NODES_NOT_DONE`，杜絕誤歸檔 |
 | 〇四 | **重開與時限** | 已完結任務之重開須經負責人審批（負責人與主辦人可直開）；`tasks.completed_at` 記完成時刻、退回時清空；逾 24 小時未處理之 `complete`／`publish`／`delete`／`reopen` 四類申請分類提醒負責人，普通成員不收 |
@@ -60,6 +60,8 @@
 | 〇七 | **日常操作** | 人員／看板／管理三視圖、任務詳情卡、評論、搜尋、篩選、排序、置頂、導出、活動日誌、主辦／協作拆分、優先級文字徽標、編輯軟鎖與衝突草稿，桌面浮層與手機響應式兼備 |
 | 〇八 | **每日催辦** | 服務端只「算提醒＋記待辦」，不持 SMTP 憑據；發信由獨立 `sender/send_daily.py` 為之，按人按日冪等，空清單絕不發空信。未讀溝通併入既有每日郵件（不增封數），自檢郵件與彙總回執皆降噪 |
 | 〇九 | **審批結果閉環** | 頂欄「我的申請」對全體可見，成員只讀本人申請與駁回原因 `note`，無審批按鈕；`appr_seen:<memberId>` 遊標 CAS 記錄已讀結果，首登寫基線免歷史紅點轟炸，新批准／新駁回經 45 秒輪詢亮紅點，換端重登仍生效 |
+| 一〇 | **新分派提醒** | `nodes.assigned_at` / `assigned_by` 區分新加與改派節點（只改名稱或截止日不刷新）；卡片琥珀「新派 N」膠囊＋節點行「新派」高亮，與紅色評論未讀區分；`node_assign:<memberId>` 遊標 CAS 持久化，併入每日郵件且與臨期節點按 id 去重；存量節點 `assigned_at` 留空不偽造 |
+| 一一 | **卡牆與動效** | 負責人「人員視圖」預設緊湊摘要卡牆（一屏看全員、逾期／待辦／完成度／2 條最急事項）＋點擊下鑽明細面板；電腦拖拽與觸屏「↑ 置頂」雙通道排序、我的順序／按風險排／恢復默認；卡牆重排 FLIP 歸位動效與三處導航滑動指示器、視圖入場錯峰動效，皆尊重系統減少動態效果 |
 
 <br>
 
@@ -90,8 +92,8 @@
 | 〇四 | `sender/send_daily.py` | 每日郵件提醒發信器，純標準庫；`--send`／`--dry-run`／`--test-self`／`--help` | 是 |
 | 〇五 | `sender/reminder_config.json.example` | 配置樣例；複製為 `reminder_config.json` 並填 SMTP 授權碼（已忽略） | 是 |
 | 〇六 | `sender/run.bat` · `run-send-daily-*.cmd` · `.vbs` | 人工雙擊與 Windows 任務計劃之無窗啟動器 | 是 |
-| 〇七 | `migrations/` | 冪等 DDL：`2026-12-24-tasks-completed-at.sql`、`2026-12-25-nodes-closed-via.sql` | 是 |
-| 〇八 | `tests/prelaunch/` | 本地回歸：服務端 31 項、Chromium E2E 48 項、發信器 15 項、無障礙掃描；`mock_stack.js` 全程內存 mock，不碰線上 | 是 |
+| 〇七 | `migrations/` | 冪等 DDL：`2026-12-24-tasks-completed-at.sql`、`2026-12-25-nodes-closed-via.sql`、`2026-12-25-nodes-assigned.sql` | 是 |
+| 〇八 | `tests/prelaunch/` | 本地回歸：服務端 32 項、Chromium E2E 55 項（含 390／360px 真觸屏）、發信器 15 項、無障礙掃描；`mock_stack.js` 全程內存 mock，不碰線上 | 是 |
 | 〇九 | `tests/*.py` | 歷史線上腳本，僅作歸檔；口令改由環境變量讀取 | 是 |
 | 一〇 | `docs/assets/` | 本頁橫幅與朱印素材 | 是 |
 | — | `sender/reminder_config.json` · `send_state.json` | SMTP 憑據與發信冪等狀態 | 否 |
@@ -134,7 +136,7 @@ python tests/prelaunch/mail_check.py
 python tests/prelaunch/a11y_local.py     # axe 無障礙掃描（需聯網取 axe-core）
 ```
 
-<sub>※ V1.6 基線：服務端 **31/31**、UI E2E **48/48**（含手機端幾何用例）、發信器 **15/15**、axe **0 違規**。詳見 `tests/prelaunch/README.md`。</sub>
+<sub>※ V1.10 基線：服務端 **32/32**、UI E2E **55/55**（含手機端觸屏與幾何用例）、發信器 **15/15**、axe **0 違規**。詳見 `tests/prelaunch/README.md`。</sub>
 
 <br>
 
@@ -151,6 +153,10 @@ python tests/prelaunch/a11y_local.py     # axe 無障礙掃描（需聯網取 ax
 | **V1.4** | 2026-12-25 | 歸檔感知與動效：全任務節點計數與剩餘歸屬提示、`forceClose`、退場／高亮動效；郵件降噪（自檢標識、異常才發彙總、拒發空信） |
 | **V1.5** | 2026-12-25 | 溝通未讀紅點：事項級未讀徽標與頂欄全局入口、已讀遊標 CAS 防競態、45 秒局部增量輪詢，手機端首屏可見 |
 | **V1.6** | 2026-12-25 | 審批結果閉環：「我的申請」與結果紅點、駁回原因可見；未讀溝通併入每日郵件、逾 24h 提醒擴至四類；`closed_via` 代完結留痕；全部標已讀與交互精修 |
+| **V1.7** | 2026-12-25 | 新增／改派節點提醒：`assigned_at` / `assigned_by`、琥珀「新派 N」與節點行高亮、併入每日郵件；修復輪詢亮角標後詳情未刷新節點；390／360px 觸屏專項驗證 |
+| **V1.8** | 2026-12-25 | 負責人「人員視圖」緊湊卡牆改版：摘要卡牆＋下鑽明細面板、拖拽／置頂雙通道排序、我的順序／按風險排／恢復默認，普通成員保持單人明細 |
+| **V1.9** | 2026-12-25 | 卡牆重排 FLIP 歸位動效（拖拽、置頂、排序切換共用），尊重減少動態效果偏好 |
+| **V1.10** | 2026-12-25 | 視圖切換動效：三處導航條統一滑動選中指示器、`viewIn` 入場與看板列／卡牆錯峰上浮 |
 | *前期 v25–v35* | 2026-12-23 | 優先級徽標與排序、主辦／協作拆分、編輯軟鎖與衝突草稿、節點進度摺疊、左側篩選浮層、視圖切換動效 |
 
 <br>
@@ -170,6 +176,11 @@ python tests/prelaunch/a11y_local.py     # axe 無障礙掃描（需聯網取 ax
 <details>
 <summary>為何「我的申請」出現紅點？</summary>
 <br>首次啟用時寫入當前時間基線，歷史已處理申請不亮紅點；其後新批准／新駁回才會點亮「新結果 N」。打開「我的申請」面板即自動標已讀並持久化，羅列駁回原因 `note`。
+</details>
+
+<details>
+<summary>為何卡片出現琥珀色「新派 N」？</summary>
+<br>有別人新增或改派了尚未完成的節點給你；只改名稱或截止日期不會刷新。點進詳情可定位新派節點並自動標已讀，次日郵件亦會隨日報列出；自己派給自己不亮。
 </details>
 
 <details>
