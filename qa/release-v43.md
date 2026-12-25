@@ -1,7 +1,7 @@
 # V43（页面 V1.1）发布记录 · 人人可发起 + 负责人审批
 
 - 时间：2026-12-23 20:45（Asia/Shanghai）
-- 线上地址：https://8u2e7d4y.qwenwork.host/（域名不变）
+- 线上地址：https://your-workbench.example/（域名不变）
 - 平台构件：V41 → **V43**（V42 候选包因 ZIP 条目 Unix 权限位被平台校验拒绝，未上传成功，未启用；改用 Node 手写 ZIP 后以 V43 发布）
 - deployment：`0c4a51f7-b329-4cd6-9f35-92c5baea79b7`，state `deployed`（见 `qa/release/V43/*.json`）
 - 候选包：`qa/release/V43/qw-page-bundle.zip` 44,195 字节，SHA-256 `716f87db21e3d7e0f07f7fe0da12102968a74bfbf31a82c5dc59784d74ee68e0`

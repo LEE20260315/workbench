@@ -888,7 +888,7 @@ function renderPeopleWall(members,tasks,td){
   const ordered=orderedPeopleMembers(members,tasks,td);
   if(!ordered.length){app.innerHTML='<div class="empty">暂无启用成员</div>';return}
   if(!ordered.some(m=>m.id===PEOPLE_FOCUS_ID))PEOPLE_FOCUS_ID=ordered[0].id;
-  const sortSeg=`<div class="pw-seg" role="group" aria-label="人员排序方式"><button type="button" class="${PEOPLE_SORT_MODE==='manual'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='manual'}" onclick="setPeopleSort('manual')">我的顺序</button><button type="button" class="${PEOPLE_SORT_MODE==='risk'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='risk'}" onclick="setPeopleSort('risk')">按风险排</button></div><button type="button" class="mini ghost" onclick="resetPeopleOrder()">恢复默认</button>`;
+  const sortSeg=`<div class="pw-seg" role="group" aria-label="人员排序方式"><button type="button" class="${PEOPLE_SORT_MODE==='manual'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='manual'}" onclick="setPeopleSort('manual')">我的顺序</button><button type="button" class="${PEOPLE_SORT_MODE==='risk'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='risk'}" onclick="setPeopleSort('risk')">按工作压力排</button></div><button type="button" class="mini ghost" onclick="resetPeopleOrder()">恢复默认</button>`;
   let h=`<div class="pw-bar">${peopleModeSegHtml()}${sortSeg}<span class="pw-barhint">点卡片看明细 · 拖 ⠿ 或点 ↑ 调整顺序</span></div>`;
   h+='<div class="pw-layout"><div class="pw-grid">';
   ordered.forEach(m=>{

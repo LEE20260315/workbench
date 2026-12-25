@@ -16,7 +16,7 @@ from pathlib import Path
 
 from qa_accounts import account
 
-BASE = "https://8u2e7d4y.qwenwork.host"
+BASE = "https://your-workbench.example"
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "qa" / "artifacts"
 OUT.mkdir(parents=True, exist_ok=True)

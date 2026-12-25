@@ -13,7 +13,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SB_KEY = process.env.SUPABASE_ANON_KEY || '';
 const TOKEN_TTL = 1000 * 60 * 60 * 24 * 30; // 30 天
-const SITE_URL = process.env.PUBLIC_URL || 'https://8u2e7d4y.qwenwork.host';
+const SITE_URL = process.env.PUBLIC_URL || 'http://localhost:8081';
 const PRIORITIES = ['高', '中', '低'];
 const LOCK_TTL_MS = 3 * 60 * 1000;
 const LOCK_KEY = id => 'task_lock:' + id;

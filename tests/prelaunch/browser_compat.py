@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 from qa_accounts import account
 
-BASE = "https://8u2e7d4y.qwenwork.host"
+BASE = "https://your-workbench.example"
 OUT = Path(__file__).resolve().parents[2] / "qa" / "artifacts"
 OUT.mkdir(parents=True, exist_ok=True)
 RESULTS = []

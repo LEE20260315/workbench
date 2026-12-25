@@ -1,7 +1,7 @@
 # V45（页面 V1.3）发布记录 · 完结与重开治理
 
 - 时间：2026-12-24 12:17（Asia/Shanghai）
-- 线上地址：https://8u2e7d4y.qwenwork.host/（域名不变）
+- 线上地址：https://your-workbench.example/（域名不变）
 - 平台构件：V44 → **V45**
 - deployment：`e3a0cec4-4e7f-4ee9-ab64-ddfb31c27adb`，state `deployed`（见 `qa/release/V45/deployment-receipt.json`、`publish-receipt.json`）
 - 候选包：`qa/release/V45/qw-page-bundle.zip` 47,963 字节，SHA-256 `c793d48618d8036e052f0f1996331e980a09b37aea4885d3d814575d112c1d21`

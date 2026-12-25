@@ -11,7 +11,7 @@ CODE = {
     '刘剑华': os.environ.get('WB_QA_LIUJ_CODE', ''),
     '何海荣': os.environ.get('WB_QA_HEH_CODE', ''),
 }
-BASE='https://8u2e7d4y.qwenwork.host'
+BASE='https://your-workbench.example'
 def call(path,obj=None,tok=None):
     h={'Content-Type':'application/json'}
     if tok:h['Authorization']='Bearer '+tok
@@ -41,5 +41,5 @@ try:
 finally:
     # ensure 成员乙 back to member
     call('/api/member/update',{'member_id':tang_id,'role':'member'},boss)
-open(r'C:\Users\MR.Dong\.qwenworkcn\workspace\2026-12-21\mxwzpkmiypxry7v8\role.txt','w',encoding='utf-8').write('\n'.join(f'{a}: {b} {c}' for a,b,c in R))
+open(r'C:\Users\<you>\.qwenworkcn\workspace\<id>\role.txt','w',encoding='utf-8').write('\n'.join(f'{a}: {b} {c}' for a,b,c in R))
 print('\n'.join(f'{a}: {b} {c}' for a,b,c in R))

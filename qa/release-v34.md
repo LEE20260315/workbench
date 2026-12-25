@@ -3,7 +3,7 @@
 | 项目 | 记录 |
 | --- | --- |
 | 记录时间 | 2026-12-23 11:55（Asia/Shanghai） |
-| 线上地址 | https://8u2e7d4y.qwenwork.host/ |
+| 线上地址 | https://your-workbench.example/ |
 | 仓库版本 | 本次提交打 tag `v25-release`（本地仓库，无 remote；旧 tag `trial-v24` 保留） |
 | 发布版本 | **V34**，页面角标 **v25** |
 | 上一版本 / 回滚点 | V33（artifact 存在、moderation done，platform 版本记录可回滚） |
@@ -41,7 +41,7 @@
 - `--dry-run`：登录成功，当时今日待发送 0 人（旧版发信器 08:30 已对当日已到期名单落库），管线正常。
 - `--test-self`：只向负责人发一封自检并返回退出码 0；IMAP 回查确认收件。
 - 因当日待发为 0，**没有用新版向全体成员重发今日提醒**，也没有为了演练调用 `/api/confirm/reset`。新版面对“多人、多封连续发送、其中某封确认失败”的线上真实场景，今天没有重演；本地假 SMTP 回归覆盖了这些分支。
-- 计划任务已修好原指向旧 outputs 的脚本路径问题，并在 11:49:40 实际手动跑过退出码 0；`StartWhenAvailable=true`，仅在 MR.Dong 登录的桌面会话可运行，若当天机器没登录/关机，需次日或登录后补跑并观察。若需要“未登录也运行”，改以专用低权限账号/服务运行是后续动作，不建议直接改现有 Interactive 任务。
+- 计划任务已修好原指向旧 outputs 的脚本路径问题，并在 11:49:40 实际手动跑过退出码 0；`StartWhenAvailable=true`，仅在 <you> 登录的桌面会话可运行，若当天机器没登录/关机，需次日或登录后补跑并观察。若需要“未登录也运行”，改以专用低权限账号/服务运行是后续动作，不建议直接改现有 Interactive 任务。
 - 首次真正由新版发全员应看 2026-12-24 08:30 的结果，重点看退出码、`sender/send_state.json` 是否残留 `unconfirmed`/`sending`、服务端 reminders/当日汇总以及是否有重复邮件。
 
 ## 4. 回滚指引（保留，不无故执行）
@@ -49,7 +49,7 @@
 1. 先备份回滚前的页面元数据与数据库/当前 sender 状态，保存已发邮件记录，避免回滚窗口里重复发送。
 2. 首选 QW Pages 控制台的版本历史切回 **V33**（页面记录 `state=deployed` 之外 V33 的 artifact 仍存在）。
 3. 备选 API（与本次发布同一客户端，已确认 V33 artifact 存在；**本次上线未执行切版回滚**）：  
-   `node qa/qw_pages_cli.js api POST "page/8u2e7d4y.qwenwork.host/publish" "{\"version\":\"V33\"}"`  
+   `node qa/qw_pages_cli.js api POST "page/your-workbench.example/publish" "{\"version\":\"V33\"}"`  
    然后查看返回的 deployment id 状态；只回滚 QW Pages 页面，不会自动回滚本机发信器/计划任务。
 4. 回滚页面后确认根页角标应为旧版 `v24`，未登录 API 仍应 401；同时把任务计划动作临时停用，直到页面/发信器版本一致，避免页面已退、发信器仍以新协议/新状态写请求。回滚不是数据库回退：现有表结构兼容两版，业务数据不要盲目用旧快照覆盖。
 5. 发信器回滚点：旧 outputs `send_daily.py`/`run.bat` 与备份任务 XML；正式切换前务必先看旧版的已知风险（未知参数默认发送、确认失败可能重发），不建议在已发日直接回滚发信器。

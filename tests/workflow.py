@@ -11,7 +11,7 @@ CODE = {
     '刘剑华': os.environ.get('WB_QA_LIUJ_CODE', ''),
     '何海荣': os.environ.get('WB_QA_HEH_CODE', ''),
 }
-BASE='https://8u2e7d4y.qwenwork.host'
+BASE='https://your-workbench.example'
 def call(path,obj=None,tok=None,method=None):
     m=method or ('POST' if obj is not None else 'GET')
     h={'Content-Type':'application/json'}
@@ -108,6 +108,6 @@ s,_=call('/api/task/add',{'title':'','owners':[1]},boss); t('E4 空标题拒绝'
 s,_=call('/api/task/status',{'id':999999,'status':'doing'},boss); t('E5 不存在任务改状态(不崩)',s in(200,404,400,500) and s!=500,s)
 s,_=call('/api/task/pin',{'id':999999,'pinned':True},boss); t('E6 不存在任务置顶(不崩)',s!=500,s)
 
-open(r'C:\Users\MR.Dong\.qwenworkcn\workspace\2026-12-21\mxwzpkmiypxry7v8\wf.txt','w',encoding='utf-8').write('\n'.join(f'{a}: {b}  {c}' for a,b,c in R))
+open(r'C:\Users\<you>\.qwenworkcn\workspace\<id>\wf.txt','w',encoding='utf-8').write('\n'.join(f'{a}: {b}  {c}' for a,b,c in R))
 fails=[a for a,b,c in R if b=='FAIL']
 print(f'{len(R)-len(fails)}/{len(R)} PASS; FAILS={fails}')

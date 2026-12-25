@@ -5,7 +5,7 @@
 | 项目 | 记录 |
 | --- | --- |
 | 记录时间 | 2026-12-23 13:53（Asia/Shanghai） |
-| 线上地址 | https://8u2e7d4y.qwenwork.host/ |
+| 线上地址 | https://your-workbench.example/ |
 | 当前线上版本（只读核对） | **V34 / 页面 v25**；13:53 请求根页 HTTP 200，角标 `v25` |
 | 候选版本 | **V35 / 页面 v26** |
 | 候选包 | `qa/release/V35/qw-page-bundle.zip`，38,353 字节，SHA-256 `bde1a926fba6b14c13d2ae9a9f628af21dc4ce7d3d0b973aa5d6985dd03280cc` |
@@ -66,7 +66,7 @@ python tests/prelaunch/mail_check.py
 ## 4. 回滚指引（未执行）
 
 1. 先保存发布失败的页面元数据、deployment 回执与必要的数据库/发信器状态，避免回滚窗口重复发信。
-2. 首选 QW Pages 控制台版本历史切回 **V34**；或在确认 V34 artifact 仍存在且状态可用后，用同一客户端调用 `page/8u2e7d4y.qwenwork.host/publish` 并指定 `version: V34`。
+2. 首选 QW Pages 控制台版本历史切回 **V34**；或在确认 V34 artifact 仍存在且状态可用后，用同一客户端调用 `page/your-workbench.example/publish` 并指定 `version: V34`。
 3. 回滚后确认根页角标恢复为 `v25`、未登录 API 仍 401；V35 未新增表/列，软锁记录仍存 `settings`，回滚页面不会要求数据库回退。
 4. 回滚只影响页面/服务端代码；本轮没有改发信器与计划任务，无需改回发信器。不要用旧数据库快照覆盖业务数据，除非另有明确的数据事故处置决定。
 5. 回滚后重跑只读冒烟并补记结果。

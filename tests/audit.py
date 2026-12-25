@@ -12,8 +12,8 @@ CODE = {
     '刘剑华': os.environ.get('WB_QA_LIUJ_CODE', ''),
     '何海荣': os.environ.get('WB_QA_HEH_CODE', ''),
 }
-BASE='https://8u2e7d4y.qwenwork.host'
-OUT=r'C:\Users\MR.Dong\.qwenworkcn\workspace\2026-12-21\mxwzpkmiypxry7v8\outputs'
+BASE='https://your-workbench.example'
+OUT=r'C:\Users\<you>\.qwenworkcn\workspace\<id>\outputs'
 A=[]  # findings
 def chk(cat,name,ok,detail=''):
     A.append({'cat':cat,'name':name,'pass':bool(ok),'detail':str(detail)[:160]})
@@ -136,5 +136,5 @@ with sync_playwright() as pw:
 # summary
 passed=sum(1 for x in A if x['pass']); total=len(A)
 res={'summary':f'{passed}/{total} PASS','findings':A}
-open(r'C:\Users\MR.Dong\.qwenworkcn\workspace\2026-12-21\mxwzpkmiypxry7v8\audit.txt','w',encoding='utf-8').write(json.dumps(res,ensure_ascii=False,indent=1))
+open(r'C:\Users\<you>\.qwenworkcn\workspace\<id>\audit.txt','w',encoding='utf-8').write(json.dumps(res,ensure_ascii=False,indent=1))
 print(f'{passed}/{total} PASS; FAILS:', [x['name'] for x in A if not x['pass']])

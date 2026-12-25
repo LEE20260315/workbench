@@ -1396,7 +1396,7 @@ def main():
                 import traceback; traceback.print_exc()
                 record("MOB-06", "手机端直接完结与360窄屏", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
 
-            # UI-46：负责人紧凑卡墙：首屏全员可见容量、点卡下钻切换、↑置顶、按风险排、HTML5拖拽排序持久化、全明细切换与刷新记忆
+            # UI-46：负责人紧凑卡墙：首屏全员可见容量、点卡下钻切换、↑置顶、按工作压力排、HTML5拖拽排序持久化、全明细切换与刷新记忆
             try:
                 ctx46 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
                 p46 = ctx46.new_page(); attach(p46, "pw-wall")
@@ -1426,8 +1426,8 @@ def main():
                 first_after_pin = p46.locator("#app .pw-card").first.get_attribute("data-people-card")
                 saved_order = p46.evaluate("() => JSON.parse(localStorage.getItem('wb_people_order') || '[]')")
                 pin_ok = int(first_after_pin or 0) == int(zhao_id) and saved_order[0] == zhao_id
-                # 按风险排：逾期数从左到右、从上到下非递增
-                p46.locator("button", has_text="按风险排").first.click()
+                # 按工作压力排：逾期数从左到右、从上到下非递增
+                p46.locator("button", has_text="按工作压力排").first.click()
                 ovs = p46.locator("#app .pw-card .pw-stats b").all_inner_texts()
                 # 每张卡 3 个数字，第 1 个是逾期
                 ov_seq = [int(ovs[i]) for i in range(0, len(ovs), 3)]
@@ -1455,7 +1455,7 @@ def main():
                 # 全部成员首屏可见（一屏看全员的硬指标）
                 all_fit_first_screen = cap["total"] == active_cnt and cap["inFirst"] == active_cnt
                 ok46 = all_fit_first_screen and cap["hasPanel"] and focus_ok and pin_ok and risk_ok and drag_changed and full_mode_ok and reload_ok
-                record("UI-46", "紧凑卡墙一屏看全员 + 下钻切换 + ↑置顶 + 风险排 + 拖拽排序持久化 + 全明细切换记忆", ok46,
+                record("UI-46", "紧凑卡墙一屏看全员 + 下钻切换 + ↑置顶 + 工作压力排 + 拖拽排序持久化 + 全明细切换记忆", ok46,
                        f"firstScreen={cap['inFirst']}/{cap['total']} focus={focus_ok} pin={pin_ok} risk={risk_ok} drag={drag_changed} fullToggle={full_mode_ok} reload={reload_ok}", "high")
             except Exception as e:  # noqa: BLE001
                 import traceback; traceback.print_exc()
@@ -1535,7 +1535,7 @@ def main():
                 wait_app(rp, "负责人视图")
                 close_setup_if_open(rp, "负责人-r47")
                 rp.evaluate("() => { PEOPLE_MODE='wall'; PEOPLE_SORT_MODE='manual'; render(); }")
-                rp.locator("button", has_text="按风险排").first.click()
+                rp.locator("button", has_text="按工作压力排").first.click()
                 rp.wait_for_timeout(120)
                 no_anim_when_reduce = rp.locator("#app .pw-card.pw-flip").count() == 0
                 rctx.close()
