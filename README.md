@@ -110,7 +110,7 @@
 
 ### 郵件提醒
 
-配置文件 `sender/reminder_config.json`（由 `.example` 複製），填 `smtp_user`、`smtp_pass`（QQ 郵箱 SMTP 授權碼）、`owner_email`、`boss_code`；收件人須於「⚙設置」填真實郵箱。命令**必須顯式指定模式**，無參或未知參數只印用法並以退出碼 `2` 結束，絕不發信：
+配置文件 `sender/reminder_config.json`（由 `.example` 複製），填 `smtp_user`、`smtp_pass`（QQ 郵箱 SMTP 授權碼）、`owner_email`、`boss_code`；收件人須於「設置」填真實郵箱。命令**必須顯式指定模式**，無參或未知參數只印用法並以退出碼 `2` 結束，絕不發信：
 
 ```powershell
 python sender/send_daily.py --send        # 正式發送（當天冪等，已排除已發）
