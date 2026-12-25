@@ -15,11 +15,11 @@
 
 <br>
 
-![](https://img.shields.io/badge/version-V1.10-141414?style=flat-square)
+![](https://img.shields.io/badge/version-V1.11-141414?style=flat-square)
 ![](https://img.shields.io/badge/node-%3E%3D20-141414?style=flat-square)
 ![](https://img.shields.io/badge/python-3.x-141414?style=flat-square)
 ![](https://img.shields.io/badge/stack-Node%20%2B%20Supabase-141414?style=flat-square)
-![](https://img.shields.io/badge/regression-32%20%2B%2055%20%2B%2015-141414?style=flat-square)
+![](https://img.shields.io/badge/regression-32%20%2B%2067%20%2B%2015-141414?style=flat-square)
 
 <br>
 
@@ -41,13 +41,13 @@
 
 全器不假框架：**一頁 HTML 為面，一 Node 服務為樞（僅內置模組），Supabase（PostgREST）為簿**，另有純標準庫 Python 發信器一枚，可置於任一常開之機。
 
-<sub>※ 線上實例：<a href="https://8u2e7d4y.qwenwork.host/">8u2e7d4y.qwenwork.host</a>；此倉為源碼與版本歸檔，頁面左上角版本角標（現為 `V1.10 (2026-12-25)`）可驗是否載入最新，配合 Ctrl+F5。</sub>
+<sub>※ 線上實例：<a href="https://8u2e7d4y.qwenwork.host/">8u2e7d4y.qwenwork.host</a>；此倉為源碼與版本歸檔，頁面左上角版本角標（現為 `V1.11 (2026-12-25)`）可驗是否載入最新，配合 Ctrl+F5。</sub>
 
 <br>
 
 ## 覽 <a id="覽"></a>
 
-<sub>※ 下列特點皆見於 V1.10 現行版本；頁面與文件一律以角色稱呼，不書真實人名。</sub>
+<sub>※ 下列特點皆見於 V1.11 現行版本；頁面與文件一律以角色稱呼，不書真實人名。</sub>
 
 | 號 | 特點 | 要目 |
 |---|---|---|
@@ -62,6 +62,7 @@
 | 〇九 | **審批結果閉環** | 頂欄「我的申請」對全體可見，成員只讀本人申請與駁回原因 `note`，無審批按鈕；`appr_seen:<memberId>` 遊標 CAS 記錄已讀結果，首登寫基線免歷史紅點轟炸，新批准／新駁回經 45 秒輪詢亮紅點，換端重登仍生效 |
 | 一〇 | **新分派提醒** | `nodes.assigned_at` / `assigned_by` 區分新加與改派節點（只改名稱或截止日不刷新）；卡片琥珀「新派 N」膠囊＋節點行「新派」高亮，與紅色評論未讀區分；`node_assign:<memberId>` 遊標 CAS 持久化，併入每日郵件且與臨期節點按 id 去重；存量節點 `assigned_at` 留空不偽造 |
 | 一一 | **卡牆與動效** | 負責人「人員視圖」預設緊湊摘要卡牆（一屏看全員、逾期／待辦／完成度／2 條最急事項）＋點擊下鑽明細面板；電腦拖拽與觸屏「↑ 置頂」雙通道排序、我的順序／按風險排／恢復默認；卡牆重排 FLIP 歸位動效與三處導航滑動指示器、視圖入場錯峰動效，皆尊重系統減少動態效果 |
+| 一二 | **手機端重排與入口** | 管理頁任務卡標題與操作分欄（三按鈕豎排、文字單行）、首屏常駐「＋發起」、詳情／編輯改為底部面板且鎖背景滾動並保持勾選位置與焦點、熱區 ≥40×40 與輸入 16px、Toast 與底部導航不重疊、切視圖只留單層淡入；右下角平臺膠囊換用自訂圖標與「新中軸辦公」文案，點擊直達新中軸辦公系統，保留原白底圓角與懸浮提示 |
 
 <br>
 
@@ -93,7 +94,7 @@
 | 〇五 | `sender/reminder_config.json.example` | 配置樣例；複製為 `reminder_config.json` 並填 SMTP 授權碼（已忽略） | 是 |
 | 〇六 | `sender/run.bat` · `run-send-daily-*.cmd` · `.vbs` | 人工雙擊與 Windows 任務計劃之無窗啟動器 | 是 |
 | 〇七 | `migrations/` | 冪等 DDL：`2026-12-24-tasks-completed-at.sql`、`2026-12-25-nodes-closed-via.sql`、`2026-12-25-nodes-assigned.sql` | 是 |
-| 〇八 | `tests/prelaunch/` | 本地回歸：服務端 32 項、Chromium E2E 55 項（含 390／360px 真觸屏）、發信器 15 項、無障礙掃描；`mock_stack.js` 全程內存 mock，不碰線上 | 是 |
+| 〇八 | `tests/prelaunch/` | 本地回歸：服務端 32 項、Chromium E2E 67 項（含 390／360px 真觸屏與手機幾何門禁）、發信器 15 項、無障礙掃描；`mock_stack.js` 全程內存 mock，不碰線上 | 是 |
 | 〇九 | `tests/*.py` | 歷史線上腳本，僅作歸檔；口令改由環境變量讀取 | 是 |
 | 一〇 | `docs/assets/` | 本頁橫幅與朱印素材 | 是 |
 | — | `sender/reminder_config.json` · `send_state.json` | SMTP 憑據與發信冪等狀態 | 否 |
@@ -136,7 +137,7 @@ python tests/prelaunch/mail_check.py
 python tests/prelaunch/a11y_local.py     # axe 無障礙掃描（需聯網取 axe-core）
 ```
 
-<sub>※ V1.10 基線：服務端 **32/32**、UI E2E **55/55**（含手機端觸屏與幾何用例）、發信器 **15/15**、axe **0 違規**。詳見 `tests/prelaunch/README.md`。</sub>
+<sub>※ V1.11 基線：服務端 **32/32**、UI E2E **67/67**（含手機端觸屏與幾何門禁）、發信器 **15/15**、axe **0 違規**。詳見 `tests/prelaunch/README.md`。</sub>
 
 <br>
 
@@ -157,6 +158,7 @@ python tests/prelaunch/a11y_local.py     # axe 無障礙掃描（需聯網取 ax
 | **V1.8** | 2026-12-25 | 負責人「人員視圖」緊湊卡牆改版：摘要卡牆＋下鑽明細面板、拖拽／置頂雙通道排序、我的順序／按風險排／恢復默認，普通成員保持單人明細 |
 | **V1.9** | 2026-12-25 | 卡牆重排 FLIP 歸位動效（拖拽、置頂、排序切換共用），尊重減少動態效果偏好 |
 | **V1.10** | 2026-12-25 | 視圖切換動效：三處導航條統一滑動選中指示器、`viewIn` 入場與看板列／卡牆錯峰上浮 |
+| **V1.11** | 2026-12-25 | 手機端重排與交互修復（P0／P1／動效）：管理卡分欄、首屏主入口、底部面板與焦點保持、熱區與字號、Toast 避讓、單層淡入；新增 12 項 390／360px 幾何門禁；右下角品牌入口換圖並直達新中軸辦公系統 |
 | *前期 v25–v35* | 2026-12-23 | 優先級徽標與排序、主辦／協作拆分、編輯軟鎖與衝突草稿、節點進度摺疊、左側篩選浮層、視圖切換動效 |
 
 <br>

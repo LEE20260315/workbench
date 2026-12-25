@@ -429,6 +429,150 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
   .pw-pin{font-size:10.5px;padding:1px 6px}
 }
 @media(prefers-reduced-motion:reduce){.pw-card{transition:none}}
+/* ================= V1.11：手机端排版与交互重构 ================= */
+/* 标签双形态：桌面长文案 / 手机短文案；顶栏「更多」菜单 */
+.lbl-s{display:none}
+.apprn{display:none}
+.hdr-more{display:none}
+.moremenu{position:fixed;z-index:24;right:12px;top:96px;min-width:186px;display:flex;flex-direction:column;gap:2px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh2)}
+.moremenu[hidden]{display:none}
+.moremenu .mm-who{font-size:12px;color:var(--mut);padding:8px 12px 6px;border-bottom:1px solid var(--line2);margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.moremenu .mm-item{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border:none;background:transparent;text-align:left;padding:10px 12px;border-radius:10px;font-size:14px;color:var(--ink);white-space:nowrap}
+.moremenu .mm-item.danger{color:var(--over)}
+
+/* 管理页任务卡：徽标 / 标题 / 元信息分行，操作按钮独立成列 */
+.atask{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
+.atask .a-main{min-width:0}
+.atask .a-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:3px}
+.atask .a-badges .cmtbadge{margin-left:0}
+.atask .a-title{font-weight:600;font-size:15px;color:var(--ink);min-width:0;word-break:break-word;cursor:pointer}
+.atask .a-meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--mut);font-weight:400;margin-top:3px}
+.atask .a-meta span{white-space:nowrap}
+.a-ops{display:flex;gap:6px;align-items:flex-start;flex:none}
+.a-ops button{white-space:nowrap;flex:none}
+.atask>.ttl{min-width:0}
+.sec{flex-wrap:wrap;row-gap:6px}
+.sec .sec-t{white-space:nowrap}
+.sec .tag{white-space:nowrap}
+.sec>button{white-space:nowrap;margin-left:auto}
+
+/* 弹窗：固定头 / 独立滚动体 / 固定脚 */
+.box{display:flex;flex-direction:column;overflow:hidden;padding:0;max-height:min(84vh,780px)}
+.box-hd{flex:none;display:flex;align-items:flex-start;gap:10px;padding:20px 22px 12px;border-bottom:1px solid var(--line2)}
+.box-hd .bh-main{flex:1;min-width:0}
+.box-hd h3{word-break:break-word}
+.box-hd .close{margin-top:-4px}
+.box-bd{flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:14px 22px 20px}
+.box-ft{flex:none;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:flex-end;padding:12px 22px 16px;border-top:1px solid var(--line2);background:var(--surface)}
+.box-ft button{white-space:nowrap}
+.mfoot{margin-top:0}
+.close{float:none;flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;padding:6px 10px}
+.dfoot{flex-wrap:wrap}
+body.modal-open{overflow:hidden}
+@keyframes sheetUp{from{opacity:0;transform:translateY(26px)}to{opacity:1;transform:none}}
+.dlg-body{font-size:13.5px;line-height:1.7;color:#3d382f;word-break:break-word;white-space:pre-wrap}
+
+/* 底部区：导航与平台胶囊同基线，轻提示不再压在导航上 */
+.bottomnav{left:12px;right:124px;bottom:calc(10px + env(safe-area-inset-bottom));padding:4px}
+.bottomnav .bn{padding:10px 2px;min-height:44px;display:flex;align-items:center;justify-content:center;gap:4px}
+#toasts{bottom:calc(74px + env(safe-area-inset-bottom));max-width:min(86vw,340px)}
+body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
+.toast.err{background:var(--over)}
+
+/* 触控热区与节点行 */
+.pinbtn{width:38px;height:38px;display:inline-flex;align-items:center;justify-content:center;font-size:16px}
+.foldbtn{min-height:40px}
+.node{cursor:pointer}
+.node.lock{cursor:default}
+.pw-pin{position:relative;min-height:28px;padding:4px 9px;display:inline-flex;align-items:center}
+.pw-pin::after{content:"";position:absolute;inset:-9px}
+.pw-seg button{min-height:40px;padding:7px 11px}
+
+/* 动效：切视图只留一层淡入；触屏不吃 hover 位移 */
+@keyframes viewIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+#app.anim-in{animation:viewIn .18s var(--ease)}
+#app.anim-in>.card,.anim-in .card,.anim-in .pw-card,.anim-in .pw-panel,.anim-in .grid .card,.anim-in .atask,.anim-in .amember{animation:none}
+@media (hover:none){
+  .pinbtn{opacity:.9}
+  button:hover,.logo:hover,header:hover .logo,.card:hover,.avatar:hover,.mhead:hover .avatar,.pill:hover,.chip:hover,.stats>div:hover,.node:hover,.dlink:hover,.pri-opt:hover,.pw-card:hover,.banner:hover,.qclear:hover,.cmt:hover,.foldbtn:hover,.uc-item:hover,.close:hover,.railfold:hover,.fsel:hover,.pw-pin:hover,.pw-seg button:hover,.atask:hover,.amember:hover{transform:none!important;box-shadow:none!important}
+  .avatar:hover::after{opacity:0}
+  .node:hover{background:transparent}
+  .tt .name.clk:hover,.clk:hover{text-decoration:none}
+  .mhead:hover .mname,.tt.clkrow:hover .name{color:var(--ink)}
+  .tt.clkrow:hover .name .chev{transform:none;color:var(--sub)}
+  .mhead:hover .tag,.node:hover .tag{background:var(--surface2);border-color:var(--line2);color:var(--mut)}
+  .node:active{background:var(--surface2)}
+}
+
+@media(max-width:640px){
+  header{background:var(--surface);backdrop-filter:none;padding:8px 12px 6px;row-gap:6px}
+  .brand{flex:1 1 auto;min-width:0;gap:8px}
+  .brand h1{font-size:15px}
+  .brand .sub{display:none}
+  .bar{width:100%;flex:1 0 100%;overflow:visible;flex-wrap:nowrap;justify-content:flex-end;gap:6px;padding:0}
+  .bar .who{display:none}
+  .hdr-desk{display:none!important}
+  .hdr-more{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px;font-size:16px}
+  .hdr-chip{padding:8px 9px;font-size:12.5px;min-width:40px;min-height:40px;border-radius:10px;white-space:nowrap}
+  .hdr-cta{background:var(--accent);color:#fbfaf6;border-color:transparent;min-height:40px;padding:8px 11px;font-weight:650;white-space:nowrap}
+  .lbl-s{display:inline}
+  .lbl-l{display:none}
+  .apprn{display:inline-flex;align-items:center;justify-content:center;margin-left:4px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--over);color:#fff;font-size:10.5px;font-weight:700}
+  .apprn:empty{display:none}
+  .dfoot{margin-top:0}
+  main{padding:14px 12px calc(78px + env(safe-area-inset-bottom))}
+
+  .atask{grid-template-columns:minmax(0,1fr) 86px;gap:10px;align-items:start;padding:13px 14px}
+  .a-ops{flex-direction:column;gap:7px;width:100%}
+  .a-ops button{width:100%;min-height:40px;padding:8px 4px;font-size:12.5px;border-radius:10px}
+  .a-ops button.danger{margin-top:3px}
+  .amember{flex-wrap:wrap}
+  .amember button{min-height:40px;white-space:nowrap}
+
+  .modal{padding:0;align-items:flex-end;justify-content:stretch}
+  .box{max-width:none;width:100%;max-height:92dvh;border-radius:20px 20px 0 0;animation:sheetUp .26s var(--ease)}
+  .box-hd{padding:14px 16px 10px;border-radius:20px 20px 0 0}
+  .box-hd h3{font-size:17px}
+  .box-bd{padding:12px 16px 18px}
+  .box-ft{padding:10px 16px calc(14px + env(safe-area-inset-bottom));gap:8px}
+  .box-ft button{flex:1 1 0;min-height:44px;padding:10px 8px}
+  .box-ft button.danger{flex:0 0 auto;min-width:78px}
+  .box-hd .close{min-width:44px;min-height:44px}
+  .dfoot button{flex:1 1 auto}
+  .dfoot button.pri{flex:1 1 100%;order:-1}
+
+  input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea,.q,.fsel,.cmtin,.tdesc{font-size:16px}
+  .toolbar{gap:6px}
+  .fsel{flex:1 1 44%;min-height:42px;padding:8px 9px}
+  .q{height:42px}
+  #toolbar .mini{min-height:42px}
+  .nrow{display:grid;grid-template-columns:minmax(0,1fr) 44px;grid-template-areas:"name del" "mem due";gap:8px;align-items:center;margin-bottom:10px}
+  .nrow .nname{grid-area:name;width:100%;flex:none}
+  .nrow .nmem{grid-area:mem;width:100%}
+  .nrow .ndue{grid-area:due;width:100%;min-width:0}
+  .nrow .mini,.lrow .mini{grid-area:del;width:44px;height:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:12px;font-size:14px}
+  .lrow{display:grid;grid-template-columns:minmax(0,1fr) 44px;grid-template-areas:"name del" "url del";gap:8px;align-items:center}
+  .lrow .lname{grid-area:name;width:100%;flex:none}
+  .lrow .lurl{grid-area:url;width:100%;flex:none}
+  .two{grid-template-columns:1fr 1fr}
+  .three{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .three select{padding:10px 6px}
+
+  .taskhead{flex-wrap:wrap}
+  .taskhead>.tt{flex:1 1 100%}
+  .task-actions{max-width:100%}
+  .node{min-height:46px;padding:10px 8px}
+  .node input{width:28px;height:28px}
+  .foldbtn{min-height:44px}
+  .pinbtn{width:44px;height:44px}
+  .pri-opt{min-height:36px}
+
+  .pw-barhint{display:none}
+  .pw-bar{gap:6px;margin-bottom:10px}
+  .pw-pin{font-size:11px;padding:6px 10px;min-height:40px}
+  .pw-grid{gap:8px}
+  .pw-card{padding:9px 10px 10px}
+}
 </style>
 </head>
 <body>
@@ -445,15 +589,22 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
   <div class="brand"><span class="logo"><svg class="logo-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.3"/><path d="M8.5 13.2l2.3 2.3 4.7-4.9"/></svg></span><div><h1>行政后勤工作台<span class="ver" id="ver">V1.1 (2026-12-23)</span></h1><div class="sub" id="today"></div></div></div>
   <div class="bar">
     <span class="who" id="who"></span>
-    <button type="button" class="ghost" id="btnCmtUnread" onclick="openUnreadCmt()" style="display:none;flex:none" aria-live="polite"></button>
-    <button class="ghost" onclick="openReminders()">今日提醒</button>
-    <button type="button" class="ghost" id="btnAppr" onclick="openApprovals()" style="display:none;flex:none">🗂 待审批</button>
-    <button id="btnAdd" onclick="openMember()" style="display:none">+ 成员</button>
-    <button class="ghost" id="btnTask" onclick="openTask()" style="display:none">＋ 发起/分派工作</button>
-    <button class="icon" onclick="openSettings()">⚙ 设置</button>
-    <button class="icon" onclick="logout()">⏻ 退出</button>
+    <button type="button" class="ghost hdr-chip" id="btnCmtUnread" onclick="openUnreadCmt()" style="display:none;flex:none" aria-live="polite"></button>
+    <button type="button" class="ghost hdr-chip" onclick="openReminders()"><span class="lbl-l">今日提醒</span><span class="lbl-s">提醒</span></button>
+    <button type="button" class="ghost hdr-chip" id="btnAppr" onclick="openApprovals()" style="display:none;flex:none">🗂 待审批</button>
+    <button type="button" class="hdr-desk" id="btnAdd" onclick="openMember()" style="display:none">+ 成员</button>
+    <button type="button" class="ghost hdr-cta" id="btnTask" onclick="openTask()" style="display:none"><span class="lbl-l">＋ 发起/分派工作</span><span class="lbl-s">＋发起</span></button>
+    <button type="button" class="icon hdr-desk" onclick="openSettings()">⚙ 设置</button>
+    <button type="button" class="icon hdr-desk" onclick="logout()">⏻ 退出</button>
+    <button type="button" class="icon hdr-more" id="btnMore" onclick="toggleMoreMenu(event)" aria-label="更多操作" aria-expanded="false" aria-haspopup="true">⋯</button>
   </div>
 </header>
+<div class="moremenu" id="moreMenu" role="menu" aria-label="更多操作" hidden>
+  <div class="mm-who" id="mmWho"></div>
+  <button type="button" class="mm-item" id="mmAdd" role="menuitem" onclick="mmGo(openMember)" style="display:none">👥 添加成员</button>
+  <button type="button" class="mm-item" role="menuitem" onclick="mmGo(openSettings)">⚙ 个人设置</button>
+  <button type="button" class="mm-item danger" role="menuitem" onclick="mmGo(logout)">⏻ 退出登录</button>
+</div>
 <main style="display:none" id="mn">
   <div class="banner" id="setupBanner" style="display:none" onclick="openSettings()">👉 第一步：设置你的邮箱，才能自动收到每日提醒 <b>立即设置 →</b></div>
   <div class="segmented">
@@ -469,7 +620,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
       <div class="rn" data-v="board" role="button" tabindex="0" onclick="setView('board',this)" onkeydown="navKey(event,'board')">看板</div>
       <div class="rn" data-v="admin" id="rnAdmin" role="button" tabindex="0" onclick="setView('admin',this)" onkeydown="navKey(event,'admin')" style="display:none">管理</div>
     </div>
-    <input id="q" class="q" type="search" aria-label="搜索任务、类别或成员" placeholder="搜索任务 / 类别 / 成员…" autocomplete="off" oninput="onSearch(this.value)">
+    <input id="q" class="q" type="search" aria-label="搜索任务、类别或成员" placeholder="搜索任务 / 类别 / 成员…" autocomplete="off">
     <select class="fsel" id="fOwner" aria-label="按负责人筛选" onchange="onFilter()"><option value="">全部负责人</option></select>
     <select class="fsel" id="fCat" aria-label="按类别筛选" onchange="onFilter()"><option value="">全部类别</option></select>
     <select class="fsel" id="fStatus" aria-label="按状态筛选" onchange="onFilter()"><option value="">全部状态</option><option value="todo">待开始</option><option value="doing">进行中</option><option value="review">待验收</option><option value="done">已完成</option></select>
@@ -489,18 +640,16 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 </nav>
 
 <div class="modal" id="mRem" role="dialog" aria-modal="true" aria-labelledby="remTitle"><div class="box">
-  <button type="button" class="close" aria-label="关闭今日提醒" onclick="closeBox('mRem')">✕ 关闭</button>
-  <h3 id="remTitle">今日提醒预览</h3>
-  <div class="hint" id="remHint">按今天未完成事项自动生成。</div>
-  <div id="rlist" style="margin-top:14px"></div>
-  <div class="mfoot" id="remActions" style="display:none">
+  <div class="box-hd"><div class="bh-main"><h3 id="remTitle">今日提醒预览</h3><div class="hint" id="remHint" style="margin:4px 0 0">按今天未完成事项自动生成。</div></div><button type="button" class="close" aria-label="关闭今日提醒" onclick="closeBox('mRem')">✕ 关闭</button></div>
+  <div class="box-bd"><div id="rlist"></div></div>
+  <div class="box-ft mfoot" id="remActions" style="display:none">
     <button class="mini pri" onclick="copyReminders()">复制催办清单</button>
   </div>
 </div></div>
 
 <div class="modal" id="mSetup" role="dialog" aria-modal="true" aria-labelledby="setupTitle"><div class="box" style="max-width:460px">
-  <h3 id="setupTitle">👋 欢迎加入行政后勤工作台</h3>
-  <div class="hint" style="margin-top:4px">只需两步，之后看板与每日提醒就会自动为你运行。</div>
+  <div class="box-hd"><div class="bh-main"><h3 id="setupTitle">👋 欢迎加入行政后勤工作台</h3><div class="hint" style="margin:4px 0 0">只需两步，之后看板与每日提醒就会自动为你运行。</div></div><button type="button" class="close" aria-label="关闭设置" onclick="closeBox('mSetup')">✕</button></div>
+  <div class="box-bd">
   <div class="steps">
     <div class="step"><div class="n">1</div><b>填你的邮箱</b>用于接收每天自动推送的待办提醒（必填）。</div>
     <div class="step"><div class="n">2</div><b>改你的口令</b>把初始口令换成只有你知道的，更安全（可选）。</div>
@@ -509,14 +658,15 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
   <label>你的邮箱 <span style="color:var(--over)">*</span></label><input type="email" id="s_email" aria-label="你的邮箱（必填）" placeholder="例如 abc@qq.com（用于接收每日提醒）">
   <label>修改登录口令（可选，留空则不改）</label><input type="text" id="s_code" aria-label="修改登录口令（可选）" placeholder="新口令，自己记好">
   <div class="err" id="s_msg" role="alert" aria-live="polite" style="text-align:left"></div>
-  <div class="mfoot"><button type="button" onclick="closeBox('mSetup')">稍后再说</button><button class="pri" id="setup_save" onclick="saveSetup()">完成设置</button></div>
+  </div>
+  <div class="box-ft mfoot"><button type="button" onclick="closeBox('mSetup')">稍后再说</button><button class="pri" id="setup_save" onclick="saveSetup()">完成设置</button></div>
 </div></div>
 
 <div class="modal" id="mTask" role="dialog" aria-modal="true" aria-labelledby="mtTitle"><div class="box" style="max-width:560px">
-  <button type="button" class="close" aria-label="关闭任务编辑" onclick="closeBox('mTask')">✕</button>
-  <h3 id="mtTitle">发起 / 分派工作</h3>
   <input type="hidden" id="t_id"><input type="hidden" id="t_ndel">
-  <label>任务标题 <span style="color:var(--over)">*</span></label><input type="text" id="t_title" aria-label="任务标题（必填）" placeholder="例如：年终会场地确认">
+  <div class="box-hd"><div class="bh-main"><h3 id="mtTitle">发起 / 分派工作</h3></div><button type="button" class="close" aria-label="关闭任务编辑" onclick="requestCloseModal('mTask')">✕</button></div>
+  <div class="box-bd">
+  <label style="margin-top:0">任务标题 <span style="color:var(--over)">*</span></label><input type="text" id="t_title" aria-label="任务标题（必填）" placeholder="例如：年终会场地确认">
   <div class="three">
     <div><label>类别</label><select id="t_cat" aria-label="类别"><option>后勤</option><option>行政</option><option>会务</option><option>采购</option><option>档案</option><option>信息化</option><option>工会</option><option>车辆</option><option>证照</option><option>财务</option><option>统筹</option><option>其他</option></select></div>
     <div><label>优先级</label><select id="t_pri" aria-label="优先级"><option>高</option><option selected>中</option><option>低</option></select></div>
@@ -546,59 +696,67 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
     </div>
     <div id="t_conflict_latest" class="conflict-latest" hidden></div>
   </div>
-  <div class="mfoot"><button type="button" onclick="closeBox('mTask')">取消</button><button class="pri" id="t_save" onclick="saveTask()">保存并分派</button></div>
+  </div>
+  <div class="box-ft mfoot"><button type="button" onclick="requestCloseModal('mTask')">取消</button><button class="pri" id="t_save" onclick="saveTask()">保存并分派</button></div>
 </div></div>
 
 <div class="modal" id="mDetail" role="dialog" aria-modal="true" aria-labelledby="detailTitle"><div class="box" style="max-width:600px" id="mDetailBox"></div></div>
 
 <div class="modal" id="mAppr" role="dialog" aria-modal="true" aria-labelledby="apprTitle"><div class="box" style="max-width:640px">
-  <button type="button" class="close" aria-label="关闭审批面板" onclick="closeBox('mAppr')">✕ 关闭</button>
-  <h3 id="apprTitle">🗂 审批 · 发布 / 删除 / 完结</h3>
-  <div class="hint" id="apprHint">涉及其他同事的「发布、删除、完结」申请在这里处理：批准后生效，驳回后不会发布/删除/完结。</div>
-  <div id="apprList" style="margin-top:14px"><div class="empty">加载中…</div></div>
+  <div class="box-hd"><div class="bh-main"><h3 id="apprTitle">🗂 审批 · 发布 / 删除 / 完结</h3><div class="hint" id="apprHint" style="margin:4px 0 0">涉及其他同事的「发布、删除、完结」申请在这里处理：批准后生效，驳回后不会发布/删除/完结。</div></div><button type="button" class="close" aria-label="关闭审批面板" onclick="closeBox('mAppr')">✕ 关闭</button></div>
+  <div class="box-bd"><div id="apprList"><div class="empty">加载中…</div></div></div>
 </div></div>
 
 <div class="modal" id="mUnread" role="dialog" aria-modal="true" aria-labelledby="unreadTitle"><div class="box" style="max-width:620px">
-  <button type="button" class="close" aria-label="关闭沟通提醒面板" onclick="closeBox('mUnread')">✕ 关闭</button>
-  <h3 id="unreadTitle">沟通提醒 · 未读新意见</h3>
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><div class="hint" style="margin:0">同事在以下事项里写了新的沟通记录。点击任一条直接进入详情并定位到新内容；打开详情后红点自动消除。</div><button type="button" class="mini ghost" id="btnCmtAllRead" onclick="markAllUnreadRead()" style="display:none;flex:none">全部标为已读</button></div>
-  <div id="unreadList" style="margin-top:14px"></div>
+  <div class="box-hd"><div class="bh-main"><h3 id="unreadTitle">沟通提醒 · 未读新意见</h3><div class="hint" style="margin:4px 0 0">同事在以下事项里写了新的沟通记录。点击任一条直接进入详情并定位到新内容；打开详情后红点自动消除。</div></div><button type="button" class="close" aria-label="关闭沟通提醒面板" onclick="closeBox('mUnread')">✕ 关闭</button></div>
+  <div class="box-bd">
+  <div style="margin:-4px 0 12px"><button type="button" class="mini ghost" id="btnCmtAllRead" onclick="markAllUnreadRead()" style="display:none">全部标为已读</button></div>
+  <div id="unreadList"></div>
+  </div>
 </div></div>
 
 <div class="modal" id="mMem" role="dialog" aria-modal="true" aria-labelledby="memTitle"><div class="box" style="max-width:440px">
-  <button type="button" class="close" aria-label="关闭添加成员" onclick="closeBox('mMem')">✕</button>
-  <h3 id="memTitle">添加成员</h3>
-  <label>姓名 <span style="color:var(--over)">*</span></label><input type="text" id="f_name" aria-label="姓名（必填）">
+  <div class="box-hd"><div class="bh-main"><h3 id="memTitle">添加成员</h3></div><button type="button" class="close" aria-label="关闭添加成员" onclick="closeBox('mMem')">✕</button></div>
+  <div class="box-bd">
+  <label style="margin-top:0">姓名 <span style="color:var(--over)">*</span></label><input type="text" id="f_name" aria-label="姓名（必填）">
   <label>个人邮箱（接收每日提醒）</label><input type="email" id="f_email" aria-label="个人邮箱（接收每日提醒）" placeholder="xxx@qq.com">
   <label>负责方向</label><input type="text" id="f_cat" aria-label="负责方向">
   <label>登录口令</label><input type="text" id="f_code" aria-label="登录口令" placeholder="交给本人用于登录；留空自动生成">
   <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="f_wx" style="width:auto"> 接收微信汇总（负责人）</label>
-  <div style="margin-top:16px"><button class="pri" id="mem_save" onclick="saveMember()">保存</button></div>
   <div class="hint" id="memMsg" role="status" aria-live="polite"></div>
+  </div>
+  <div class="box-ft mfoot"><button type="button" onclick="closeBox('mMem')">取消</button><button class="pri" id="mem_save" onclick="saveMember()">保存</button></div>
 </div></div>
 
 <div class="modal" id="mMemEdit" role="dialog" aria-modal="true" aria-labelledby="me_name"><div class="box" style="max-width:420px">
-  <button type="button" class="close" aria-label="关闭成员编辑" onclick="closeBox('mMemEdit')">✕</button>
-  <h3 id="me_name">编辑成员</h3>
+  <div class="box-hd"><div class="bh-main"><h3 id="me_name">编辑成员</h3></div><button type="button" class="close" aria-label="关闭成员编辑" onclick="closeBox('mMemEdit')">✕</button></div>
+  <div class="box-bd">
   <input type="hidden" id="me_id">
-  <label>个人邮箱</label><input type="email" id="me_email" aria-label="个人邮箱">
+  <label style="margin-top:0">个人邮箱</label><input type="email" id="me_email" aria-label="个人邮箱">
   <label>负责方向</label><input type="text" id="me_cat" aria-label="负责方向">
   <label>重置登录口令（留空不改）</label><input type="text" id="me_code" aria-label="重置登录口令（留空不改）" placeholder="输入新口令交给他本人">
   <label>角色</label><select id="me_role" aria-label="角色"><option value="member">成员（只看自己）</option><option value="boss">负责人（看全员·可分派）</option></select>
   <label style="display:flex;align-items:center;gap:6px;margin-top:16px"><input type="checkbox" id="me_active" style="width:auto"> 该账号启用</label>
   <div class="err" id="me_msg" role="alert" aria-live="polite" style="text-align:left"></div>
-  <div class="mfoot"><button onclick="closeBox('mMemEdit')">取消</button><button class="pri" id="me_save" onclick="saveMemEdit()">保存</button></div>
+  </div>
+  <div class="box-ft mfoot"><button onclick="closeBox('mMemEdit')">取消</button><button class="pri" id="me_save" onclick="saveMemEdit()">保存</button></div>
 </div></div>
+
+<div class="modal" id="mMember" role="dialog" aria-modal="true" aria-labelledby="mmTitle"><div class="box" id="mMemberBox"></div></div>
+
+<div class="modal" id="mDialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"><div class="box" style="max-width:440px" id="dlgBox"></div></div>
 
 <script>
 let DATA=null,VIEW='people',TOKEN=localStorage.getItem('wb_token')||'',ROLE='',setupShown=false,nid=0,QUERY='',F={owner:'',cat:'',status:''},SORT='pri',ENTER=true;
-const APP_VERSION='V1.10 (2026-12-25)';
+const APP_VERSION='V1.11 (2026-12-25)';
 let BOARD_COLLAPSED={done:true},NODES_OPEN={};
 const PEOPLE_DONE_OPEN={};
 let ADMIN_SHOW_DONE=false;
 let TASK_SUBMIT_KEY='',TASK_SUBMIT_BODY='',TASK_SUBMITTING=false;
 let CMT_SUBMIT_KEY='',CMT_SUBMIT_BODY='',CMT_SUBMITTING=false;
-let MODAL_OPEN=null,MODAL_FOCUS=null;
+let MODAL_STACK=[],MODAL_FOCUS=null,MODAL_HIST=false,TASK_FORM_SNAP='';
+function modalTop(){return MODAL_STACK.length?MODAL_STACK[MODAL_STACK.length-1]:null}
+function modalIsOpen(x){return MODAL_STACK.indexOf(x)>=0}
 let TASK_LOCK=null,TASK_LOCK_LOST=false,TASK_LOCK_TIMER=null,TASK_LOCK_EXPIRES_AT=0,TASK_LOCK_HEARTBEATING=false,TASK_LOCK_LAST_HEARTBEAT=0,TASK_OPEN_SEQ=0;
 try{var _sf=JSON.parse(localStorage.getItem('wb_filters')||'{}');if(_sf.q!=null)QUERY=_sf.q;if(_sf.f)F=Object.assign(F,_sf.f);if(_sf.s)SORT=_sf.s;}catch(e){}
 try{var _bc=JSON.parse(localStorage.getItem('wb_board_collapsed')||'{}');if(_bc&&typeof _bc==='object')BOARD_COLLAPSED=Object.assign({done:true},_bc);}catch(e){}
@@ -606,7 +764,7 @@ function saveFilters(){try{localStorage.setItem('wb_filters',JSON.stringify({q:Q
 function saveBoardFold(){try{localStorage.setItem('wb_board_collapsed',JSON.stringify(BOARD_COLLAPSED));}catch(e){}}
 function newKey(){try{return crypto.randomUUID()}catch(e){return 'k-'+Date.now()+'-'+Math.random().toString(36).slice(2)}}
 function resetFilters(){QUERY='';F={owner:'',cat:'',status:''};SORT='pri';try{localStorage.removeItem('wb_filters')}catch(e){}const q=document.getElementById('q');if(q)q.value='';}
-function resetClientSession(){DATA=null;ROLE='';setupShown=false;CMT_TASK=null;UNREAD_CMT={};ASSIGN_UNREAD={};for(const k in SESSION_FRESH)delete SESSION_FRESH[k];for(const k in SESSION_ASSIGN)delete SESSION_ASSIGN[k];remCache=[];TASK_OPEN_SEQ++;clearTaskLock();NODES_OPEN={};TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';CMT_SUBMITTING=false;MODAL_OPEN=null;MODAL_FOCUS=null;document.querySelectorAll('.modal.on').forEach(m=>m.classList.remove('on'));setBackgroundInert(false);resetFilters();ADMIN_SHOW_DONE=false;}
+function resetClientSession(){DATA=null;ROLE='';setupShown=false;CMT_TASK=null;UNREAD_CMT={};ASSIGN_UNREAD={};for(const k in SESSION_FRESH)delete SESSION_FRESH[k];for(const k in SESSION_ASSIGN)delete SESSION_ASSIGN[k];remCache=[];TASK_OPEN_SEQ++;clearTaskLock();NODES_OPEN={};TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';CMT_SUBMITTING=false;MODAL_STACK=[];MODAL_FOCUS=null;MODAL_HIST=false;document.querySelectorAll('.modal.on').forEach(m=>m.classList.remove('on','closing'));document.body.classList.remove('modal-open');setBackgroundInert(false);resetFilters();ADMIN_SHOW_DONE=false;closeMoreMenu();}
 const S={todo:'待开始',doing:'进行中',review:'待验收',done:'已完成'};
 function esc(s){return (s==null?'':String(s)).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]))}
 function api(path,opt){opt=opt||{};opt.headers=Object.assign({'Content-Type':'application/json'},opt.headers||{});if(TOKEN)opt.headers['Authorization']='Bearer '+TOKEN;return fetch(path,opt).then(async r=>{if(r.status===401){needLogin();throw new Error('登录失效')}const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||('请求失败 '+r.status));e.code=d.code;e.lock=d.lock;e.status=r.status;throw e}return d})}
@@ -616,9 +774,9 @@ function needLogin(message){try{localStorage.removeItem('wb_token')}catch(e){}TO
 function doLogin(){const name=l_name.value.trim(),code=l_code.value;if(!name){l_err.textContent='请输入姓名';l_name.focus();return}if(!code){l_err.textContent='请输入口令';l_code.focus();return}l_err.textContent='';l_btn.disabled=true;fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,code})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok||d.error){l_err.textContent=d.error||('登录失败 '+r.status);return}TOKEN=d.token;try{localStorage.setItem('wb_token',TOKEN)}catch(e){}ROLE=d.user.role;l_code.value='';enterApp()}).catch(()=>l_err.textContent='网络错误，请重试').finally(()=>{l_btn.disabled=false})}
 function logout(){const t=TOKEN;const finish=()=>{try{localStorage.removeItem('wb_token')}catch(e){}TOKEN='';needLogin()};if(!t){finish();return}fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:'{}'}).then(()=>{},()=>{}).then(finish)}
 function enterApp(){login.style.display='none';hd.style.display='flex';mn.style.display='block';setupShown=false;ENTER=true;load()}
-function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-block':'none';btnTask.style.display='inline-block';btnAppr.style.display='inline-block';tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';if(!boss&&VIEW==='admin')setView('people')}
+function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-block':'none';btnTask.style.display='inline-block';btnAppr.style.display='inline-block';tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';const ma=document.getElementById('mmAdd');if(ma)ma.style.display=boss?'flex':'none';const mw=document.getElementById('mmWho');if(mw&&DATA)mw.textContent=(boss?'负责人视图':'个人视图')+' · '+mName(DATA.me);if(!boss&&VIEW==='admin')setView('people')}
 function apprCount(){return (DATA&&DATA.approvals||[]).length}
-function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;const ru=(DATA&&DATA.appr_result_unread)||0;if(ROLE==='boss'){el.textContent='🗂 待审批'+(apprCount()?('（'+apprCount()+'）'):'');el.classList.remove('appr-unread');return}el.innerHTML=ru>0?'<i class="urdot" aria-hidden="true"></i> 我的申请（新结果 '+ru+'）':'🗂 我的申请';el.classList.toggle('appr-unread',ru>0)}
+function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;const ru=(DATA&&DATA.appr_result_unread)||0;if(ROLE==='boss'){const n=apprCount();el.innerHTML='<span class="lbl-l">🗂 待审批'+(n?('（'+n+'）'):'')+'</span><span class="lbl-s">🗂</span><span class="apprn">'+(n||'')+'</span>';el.classList.remove('appr-unread');return}el.innerHTML='<span class="lbl-l">'+(ru>0?'<i class="urdot" aria-hidden="true"></i> 我的申请（新结果 '+ru+'）':'🗂 我的申请')+'</span><span class="lbl-s">🗂 申请</span><span class="apprn">'+(ru>0?ru:'')+'</span>';el.classList.toggle('appr-unread',ru>0)}
 function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;UNREAD_CMT=d.unread_comments||{};ASSIGN_UNREAD=d.assign_unread||{};ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();refreshApprBtn();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
 // 三处视图切换条（顶部页签 / 左侧栏 / 手机底部导航）共用滑动选中指示器
 const SEG_WRAPS=[['.segmented','.tab'],['#bottomnav','.bn'],['#railnav','.rn']];
@@ -725,6 +883,7 @@ function memberUrgentPreview(myT,td){
     return (pr[a.t.priority]||1)-(pr[b.t.priority]||1);
   }).slice(0,2).map(x=>x.t);
 }
+function isMobileWall(){try{return matchMedia('(max-width:640px)').matches}catch(e){return window.innerWidth<=640}}
 function renderPeopleWall(members,tasks,td){
   const ordered=orderedPeopleMembers(members,tasks,td);
   if(!ordered.length){app.innerHTML='<div class="empty">暂无启用成员</div>';return}
@@ -739,9 +898,14 @@ function renderPeopleWall(members,tasks,td){
     const urg=memberUrgentPreview(st.myT,td).map(t=>{const tg=taskDueTag(t,td);const col=tg&&tg.c==='p-over'?'var(--over)':tg&&tg.c==='p-today'?'#8a6524':'var(--mut)';return `<div class="pw-urg"><span style="color:${col};font-weight:600;margin-right:5px">${tg?esc(tg.t):'进行中'}</span>${esc(t.title)}</div>`}).join('');
     h+=`<div class="pw-card ${sel?'sel':''}" data-people-card="${m.id}"><div class="pw-toprow"><span class="pw-handle" draggable="true" data-pdrag="${m.id}" title="按住拖动排序（手动模式）" aria-hidden="true">⠿</span><span style="font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.category||'')}</span><button type="button" class="pw-pin" aria-label="将 ${esc(m.name)} 置顶" title="置顶该成员（手机可点）" onclick="event.stopPropagation();pinPeopleMember(${m.id})">↑ 置顶</button></div><button type="button" class="pw-bodybtn" aria-pressed="${sel}" onclick="focusPeopleMember(${m.id},true)"><div class="pw-namerow"><div class="avatar" style="background:${m.color};width:30px;height:30px;font-size:13px;flex:none">${esc((m.name||'')[0])}</div><div style="min-width:0"><span class="pw-pname">${esc(m.name)}</span> ${m.role==='boss'?'<span class="tag" style="margin-left:4px">负责人</span>':''}</div></div><div class="pw-stats"><div><b style="color:${st.ov?'var(--over)':'var(--ink)'}">${st.ov}</b><span>逾期</span></div><div><b>${st.undone}</b><span>待办</span></div><div><b>${st.pg}%</b><span>完成度</span></div></div><div class="pw-pills">${pill}</div><div class="pw-urgwrap">${urg||'<div class="pw-urg" style="color:var(--mut)">暂无进行中的事项</div>'}</div><div class="pw-foot"><span>查看全部 ›</span><span>${sel?'正在查看':''}</span></div></button></div>`;
   });
-  const focusM=ordered.find(m=>m.id===PEOPLE_FOCUS_ID)||ordered[0];
-  h+=`</div><div class="pw-panel" id="peopleFocusPanel" data-focus-mid="${focusM.id}">${peopleMemberBody(focusM,tasks,td)}</div></div>`;
+  h+='</div>';
+  if(!isMobileWall()){
+    const focusM=ordered.find(m=>m.id===PEOPLE_FOCUS_ID)||ordered[0];
+    h+=`<div class="pw-panel" id="peopleFocusPanel" data-focus-mid="${focusM.id}">${peopleMemberBody(focusM,tasks,td)}</div>`;
+  }
+  h+='</div>';
   app.innerHTML=h;
+  if(isMobileWall()&&MEMBER_SHEET_ID&&modalIsOpen('mMember'))refreshMemberSheet();
 }
 function setPeopleLayout(m){PEOPLE_MODE=m==='full'?'full':'wall';savePeoplePrefs();render()}
 // FLIP 归位动效：先记录旧位置 → 重排渲染 → 反向位移 → 下一帧放开过渡滑到新位（减少动态偏好时直接跳过）
@@ -757,8 +921,8 @@ function flipPeopleGrid(mutate){
     c.style.transition='none';c.style.transform=`translate(${dx}px,${dy}px)`;
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
       if(!c.isConnected)return;
-      c.style.transition='transform .34s var(--ease)';c.style.transform='';c.classList.add('pw-flip');
-      setTimeout(()=>{c.classList.remove('pw-flip');c.style.transition='';},380);
+      c.style.transition='transform .24s var(--ease)';c.style.transform='';c.classList.add('pw-flip');
+      setTimeout(()=>{c.classList.remove('pw-flip');c.style.transition='';},280);
     }));
   });
 }
@@ -776,9 +940,15 @@ app.addEventListener('dragstart',e=>{const h=e.target&&e.target.closest?e.target
 app.addEventListener('dragover',e=>{if(!P_DRAG_ID)return;const card=e.target&&e.target.closest?e.target.closest('.pw-card'):null;if(!card)return;e.preventDefault();const tid=+card.getAttribute('data-people-card');clearPeopleDragMarks();const src=document.querySelector('.pw-card[data-people-card="'+P_DRAG_ID+'"]');if(src)src.classList.add('pw-dragging');if(tid===P_DRAG_ID)return;const r=card.getBoundingClientRect();P_DRAG_TARGET=tid;P_DRAG_AFTER=(e.clientX-r.left)>r.width/2;card.classList.add(P_DRAG_AFTER?'pw-dropafter':'pw-dropbefore');e.dataTransfer.dropEffect='move'});
 app.addEventListener('drop',e=>{if(!P_DRAG_ID)return;e.preventDefault();const card=e.target&&e.target.closest?e.target.closest('.pw-card'):null;applyPeopleDrop(P_DRAG_ID,card?+card.getAttribute('data-people-card'):null,P_DRAG_AFTER);P_DRAG_ID=null;P_DRAG_TARGET=null;clearPeopleDragMarks()});
 app.addEventListener('dragend',()=>{P_DRAG_ID=null;P_DRAG_TARGET=null;clearPeopleDragMarks()});
+let MEMBER_SHEET_ID=null;
+function openMemberSheet(mid){const m=(DATA&&DATA.members||[]).find(x=>x.id===+mid);if(!m)return;MEMBER_SHEET_ID=+mid;const host=document.getElementById('mMember');if(host)host.setAttribute('data-focus-mid',String(+mid));const box=document.getElementById('mMemberBox');const st=box?box.scrollTop:0;
+  box.innerHTML=`<div class="box-hd"><div class="bh-main"><div class="mhead" style="margin:0"><div class="avatar" style="background:${m.color};width:34px;height:34px;font-size:15px">${esc((m.name||'')[0])}</div><div><div class="mname" id="mmTitle">${esc(m.name)} ${m.role==='boss'?'<span class="tag">负责人</span>':''}</div><div class="mcat">${esc(m.category||'')}</div></div></div></div><button type="button" class="close" aria-label="关闭成员明细" onclick="closeBox('mMember')">✕ 关闭</button></div><div class="box-bd" id="mmBody">${peopleMemberBody(m,LAST_RENDER_TASKS||DATA.tasks,LAST_TD||DATA.today)}</div>`;
+  openBox('mMember');const nb=document.getElementById('mMemberBox');if(nb)nb.scrollTop=st;refreshUnreadUI()}
+function refreshMemberSheet(){const box=document.getElementById('mMemberBox');if(!box)return;const st=box.scrollTop;const m=(DATA&&DATA.members||[]).find(x=>x.id===+MEMBER_SHEET_ID);if(!m)return;const body=box.querySelector('#mmBody');if(!body)return;body.innerHTML=peopleMemberBody(m,LAST_RENDER_TASKS||DATA.tasks,LAST_TD||DATA.today);box.scrollTop=st;refreshUnreadUI()}
 function focusPeopleMember(mid,userClick){
   const m=(DATA&&DATA.members||[]).find(x=>x.id===+mid);if(!m)return;PEOPLE_FOCUS_ID=+mid;savePeoplePrefs();
   document.querySelectorAll('.pw-card[data-people-card]').forEach(c=>{const on=+c.getAttribute('data-people-card')===+mid;c.classList.toggle('sel',on);const b=c.querySelector('.pw-bodybtn');if(b)b.setAttribute('aria-pressed',String(on))});
+  if(isMobileWall()){openMemberSheet(m.id);return}
   const panel=document.getElementById('peopleFocusPanel');
   if(panel){panel.setAttribute('data-focus-mid',String(m.id));panel.innerHTML=peopleMemberBody(m,LAST_RENDER_TASKS||DATA.tasks,LAST_TD||DATA.today);refreshUnreadUI();if(userClick&&window.innerWidth<=1220){setTimeout(()=>{try{panel.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'start'})}catch(_){}},60)}}}
 function archKey(e,mid){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();togglePeopleDone(mid)}}
@@ -810,21 +980,25 @@ function renderAdmin(list){
   const showDone=ADMIN_SHOW_DONE||F.status==='done';
   const tasks=showDone?all:all.filter(t=>t.status!=='done');
   const hiddenDone=all.filter(t=>t.status==='done').length;
-  let h='<div class="sec">任务管理<span class="tag">编辑 / 删除 / 置顶</span><button type="button" class="mini ghost" id="btnAdminDone" aria-pressed="'+showDone+'" onclick="toggleAdminDone()">'+(showDone?'隐藏已完成':'显示已完成')+(hiddenDone?'（'+hiddenDone+'）':'')+'</button></div>';
+  let h='<div class="sec"><span class="sec-t">任务管理</span><span class="tag">编辑 / 删除 / 置顶</span><button type="button" class="mini ghost" id="btnAdminDone" aria-pressed="'+showDone+'" onclick="toggleAdminDone()">'+(showDone?'隐藏已完成':'显示已完成')+(hiddenDone?'（'+hiddenDone+'）':'')+'</button></div>';
   if(!tasks.length)h+='<div class="empty">'+(QUERY?'没有匹配的任务':(hiddenDone&&!showDone?'暂无未完成任务，已完成已收起':'还没有任务'))+'</div>';
-  tasks.slice().forEach(t=>{const owners=t.owners.map(mName).filter(Boolean).join('、')||'—';h+=`<div class="atask"><span class="pill ${t.status==='done'?'p-done':t.status==='todo'?'p-soon':'p-today'}">${S[t.status]||t.status}</span>${pendingBadgeFor(t)}<div class="ttl"><span class="clk" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})">${priDot(t.priority)}${esc(t.title)}</span>${cmtBadge(t)}${t.pinned?' 📌':''}${t.lock?lockPill(t):''}<div class="meta">${esc(t.category||'')} · 主办 ${esc(owners)}${t.due_date?' · 截止 '+t.due_date:''}${t.status==='done'&&t.completed_at?' · 完成 '+fmtTime(t.completed_at):''} · ${t.nodes.length}个节点</div></div><button class="mini ${t.pinned?'pri':'ghost'}" onclick="togglePin(${t.id},${!t.pinned})">${t.pinned?'取消置顶':'置顶'}</button><button class="mini ghost" onclick="openTask(${t.id})">编辑</button><button class="mini danger" onclick="delTask(${t.id},this)">删除</button></div>`});
-  h+='<div class="sec" style="margin-top:24px">成员管理<span class="tag">邮箱 / 口令 / 启用</span></div>';
+  tasks.slice().forEach(t=>{const owners=t.owners.map(mName).filter(Boolean).join('、')||'—';
+    const badges=`<span class="pill ${t.status==='done'?'p-done':t.status==='todo'?'p-soon':'p-today'}">${S[t.status]||t.status}</span>${priDot(t.priority)}${pendingBadgeFor(t)}${cmtBadge(t)}${t.pinned?'<span class="tag">已置顶</span>':''}${t.lock?lockPill(t):''}`;
+    const meta=['<span>'+esc(t.category||'其他')+'</span>','<span>主办 '+esc(owners)+'</span>',t.due_date?'<span>截止 '+t.due_date+'</span>':'',t.status==='done'&&t.completed_at?'<span>完成 '+fmtTime(t.completed_at)+'</span>':'','<span>'+t.nodes.length+'个节点</span>'].filter(Boolean).join('');
+    h+=`<div class="atask" data-task="${t.id}"><div class="a-main"><div class="a-badges">${badges}</div><div class="a-title" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})">${esc(t.title)}</div><div class="a-meta">${meta}</div></div><div class="a-ops"><button type="button" class="mini ${t.pinned?'pri':'ghost'}" aria-pressed="${!!t.pinned}" onclick="togglePin(${t.id},${!t.pinned})">${t.pinned?'取消置顶':'置顶'}</button><button type="button" class="mini ghost" onclick="openTask(${t.id})">编辑</button><button type="button" class="mini danger" onclick="delTask(${t.id},this)">删除</button></div></div>`});
+  h+='<div class="sec" style="margin-top:24px"><span class="sec-t">成员管理</span><span class="tag">邮箱 / 口令 / 启用</span></div>';
   const activeN=DATA.members.filter(m=>m.active!==false).length;
-  h+='<div class="atask"><div class="ttl">共 '+DATA.members.length+' 人（启用 '+activeN+' 人）</div><button class="mini ghost" onclick="openMember()">+ 添加成员</button></div>';
+  h+='<div class="atask"><div class="ttl">共 '+DATA.members.length+' 人（启用 '+activeN+' 人）</div><div class="a-ops"><button class="mini ghost" onclick="openMember()">+ 添加成员</button></div></div>';
   DATA.members.forEach(m=>{const noE=!m.email||/@example\.com$/i.test(m.email);const off=m.active===false;h+=`<div class="amember"${off?' style="opacity:.8"':''}><div class="avatar" style="width:34px;height:34px;font-size:15px;background:${m.color}">${esc((m.name||'')[0])}</div><div class="info"><b>${esc(m.name)}</b> ${m.role==='boss'?'<span class="tag">负责人</span>':''}${off?'<span class="tag">已停用</span>':''}<div class="meta" style="font-size:12px;color:var(--mut)">${esc(m.category||'')} · ${noE?'<span style="color:var(--over)">邮箱未设置</span>':esc(m.email)}</div></div>${off?`<button class="mini ghost" onclick="reactivateMember(${m.id})">恢复启用</button>`:''}<button class="mini" onclick="openMemEdit(${m.id})">编辑</button></div>`});
-  h+='<div class="sec" style="margin-top:24px">邮件提醒管理<span class="tag">仅负责人可见</span></div><div class="atask"><div class="ttl">每日提醒重发控制<div class="meta">正常每天 08:30 自动发信，当天每人只发一次。重置后再次运行发信脚本会给仍有未办事项的同事重发当天邮件，请谨慎操作。</div></div><button type="button" class="mini danger" onclick="resetSent()">重置今日已发</button></div>';
+  h+='<div class="sec" style="margin-top:24px"><span class="sec-t">邮件提醒管理</span><span class="tag">仅负责人可见</span></div><div class="atask"><div class="a-main"><div class="ttl">每日提醒重发控制<div class="meta">正常每天 08:30 自动发信，当天每人只发一次。重置后再次运行发信脚本会给仍有未办事项的同事重发当天邮件，请谨慎操作。</div></div></div><div class="a-ops"><button type="button" class="mini danger" onclick="resetSent()">重置今日已发</button></div></div>';
   app.innerHTML=h;
 }
 function toggleAdminDone(){ADMIN_SHOW_DONE=!ADMIN_SHOW_DONE;render();}
 function taskBlock(t,ns,td,role,rest){const tg=taskDueTag(t,td);const rp=role?`<span class="pill p-role">${role}</span>`:'';const open=nodeOpenState(t.id,true);const ndone=ns.filter(n=>n.done).length;const all=t.nodes||[];const cnt=all.length!==ns.length?`节点 ${ndone}/${ns.length} · 全任务 ${all.filter(n=>n.done).length}/${all.length}`:`节点 ${ndone}/${ns.length}`;const body=ns.length?ns.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">该任务暂无具体节点 · 待细化分工</li>';const hint=rest&&rest.length?`<div class="resthint"><span>另有 ${rest.length} 个节点未勾选：${rest.slice(0,3).map(n=>'<b>'+esc(mName(n.member_id))+'</b>「'+esc(n.name)+'」').join('、')}${rest.length>3?' 等':''} · 全部勾选后自动归档</span>${ROLE==='boss'?`<button type="button" class="mini ghost restbtn" data-force-close="${t.id}" onclick="event.stopPropagation();forceCloseTask(${t.id})">直接完结</button>`:''}</div>`:'';return `<div class="task" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span>${lockPill(t)}${rp}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</span></div><span class="task-actions">${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="${cnt}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},true)"><span class="foldchev">▾</span>${cnt}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${body}</ul></div>${hint}</div>`}
 function rowKey(e,id){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(id)}}
 function nodeRow(n,td,t){const tg=nodeDueTag(n,t,td);const mine=(ROLE==='boss'||n.member_id===DATA.me);
-  return `<li class="node ${n.done?'done':''} ${mine?'':'lock'}${isSessionNewAssign(n)?' new-assign':''}"><input type="checkbox" aria-label="完成节点：${esc(n.name)}" ${n.done?'checked':''} ${mine?'':'disabled'} onchange="toggle(${n.id},this.checked)"><span>${esc(n.name)}</span>${isSessionNewAssign(n)?'<span class="newassign-tag">新派</span>':''}<span class="tag">${esc(mName(n.member_id))}</span>${n.done&&n.closed_via==='boss_force'?'<span class="closedvia-tag" title="由负责人「直接完结」代为置为完成，非本人勾选">代完结</span>':''}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</li>`}
+  return `<li class="node ${n.done?'done':''} ${mine?'':'lock'}${isSessionNewAssign(n)?' new-assign':''}"><input type="checkbox" data-node="${n.id}" aria-label="完成节点：${esc(n.name)}" ${n.done?'checked':''} ${mine?'':'disabled'} onchange="toggle(${n.id},this.checked)"><span>${esc(n.name)}</span>${isSessionNewAssign(n)?'<span class="newassign-tag">新派</span>':''}<span class="tag">${esc(mName(n.member_id))}</span>${n.done&&n.closed_via==='boss_force'?'<span class="closedvia-tag" title="由负责人「直接完结」代为置为完成，非本人勾选">代完结</span>':''}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</li>`}
+function reopenDetailKeepingPlace(tid,nodeId){const box=document.getElementById('mDetailBox');const oldBody=box?box.querySelector('.box-bd'):null;const st=oldBody?oldBody.scrollTop:0;openDetail(tid,false,false,false,true);const nb=document.getElementById('mDetailBox');const body=nb?nb.querySelector('.box-bd'):null;if(body)body.scrollTop=st;const f=nodeId?nb.querySelector('input[data-node="'+nodeId+'"]'):null;if(f)try{f.focus({preventScroll:true})}catch(e){}}
 function toggle(id,done){const t=(DATA&&DATA.tasks||[]).find(x=>(x.nodes||[]).some(n=>+n.id===+id));const tid=t?t.id:null;const node=t?(t.nodes||[]).find(n=>+n.id===+id):null;
  api('/api/node/toggle',{method:'POST',body:JSON.stringify({id,done})}).then(d=>{
   if(d&&d.pending){toast(d.kind==='reopen'?'该任务已完结，重开节点需负责人确认，已提交「重开」申请，待审批后生效。':'全部节点已完成。该任务涉及其他协作人，已自动提交「完结」申请，待负责人审批后归档。');return load(true)}
@@ -835,12 +1009,13 @@ function toggle(id,done){const t=(DATA&&DATA.tasks||[]).find(x=>(x.nodes||[]).so
     toast('您的节点已全部完成；任务还需 '+who+' 完成后才会自动归档')}}
   if(!done&&d&&d.task_status==='doing')toast('节点已重开，任务已退回「进行中」');
   return load(true);
- }).catch(e=>{alert(e.message);return load(true)}).then(()=>{if(tid&&document.getElementById('mDetail')&&document.getElementById('mDetail').classList.contains('on'))openDetail(tid)})}
+ }).catch(e=>{showError(e.message);return load(true)}).then(()=>{if(tid&&modalIsOpen('mDetail'))reopenDetailKeepingPlace(tid,id)})}
 function forceCloseTask(tid,rem){const t=(DATA&&DATA.tasks||[]).find(x=>+x.id===+tid);if(!t)return Promise.resolve();
  const others=Array.isArray(rem)?rem:(t.nodes||[]).filter(x=>!x.done);
+ const go=()=>api('/api/task/forceClose',{method:'POST',body:JSON.stringify({id:tid})}).then(()=>archiveFlow(tid)).catch(e=>{showError(e.message);return load(true)});
  if(others.length){const who=others.slice(0,3).map(x=>mName(x.member_id)+'「'+x.name+'」').join('、')+(others.length>3?' 等':'');
-  if(!confirm('本任务还有 '+others.length+' 个节点未勾选：'+who+'。\n\n是否以负责人身份直接完结并归入「已完成」？（未勾选节点将视为完成）'))return load(true)}
- return api('/api/task/forceClose',{method:'POST',body:JSON.stringify({id:tid})}).then(()=>archiveFlow(tid)).catch(e=>{alert(e.message);return load(true)})}
+  return askConfirm({title:'直接完结',body:'本任务还有 '+others.length+' 个节点未勾选：'+esc(who)+'。\n\n是否以负责人身份直接完结并归入「已完成」？（未勾选节点将视为完成）',okText:'直接完结',danger:true}).then(ok=>ok?go():load(true))}
+ return go()}
 function archiveFlow(tid){const t=(DATA&&DATA.tasks||[]).find(x=>+x.id===+tid);
  if(t&&VIEW==='people'){new Set([...(t.owners||[]),...(t.collaborators||[]),...(t.nodes||[]).map(n=>n.member_id).filter(x=>x)]).forEach(mid=>{PEOPLE_DONE_OPEN[mid]=true})}
  if(VIEW==='board'){BOARD_COLLAPSED.done=false;saveBoardFold()}
@@ -893,15 +1068,16 @@ function apprCard(a,active){
   return `<div class="rmt"><h4><span class="tag" style="margin:0 6px 0 0">${APPR_KIND[a.kind]||esc(a.kind)}</span>${esc(a.title)} ${stMap[a.status]||esc(a.status||'')}</h4><div style="font-size:12px;color:var(--mut)">申请人 ${esc(a.requester_name||'—')} · ${fmtTime(a.created_at)}${target}</div>${sm}${reopenInfo}${a.note?`<pre style="margin-top:6px">备注：${esc(a.note)}</pre>`:''}${a.resolved_by&&a.status!=='pending'?`<div style="font-size:11.5px;color:var(--mut);margin-top:4px">${esc(a.resolved_by)} · ${fmtTime(a.resolved_at)}</div>`:''}${btns?`<div style="margin-top:10px;display:flex;gap:8px">${btns}</div>`:''}</div>`;
 }
 function resolveAppr(id,action,btn){
-  let note='';
-  if(action==='reject'){const x=prompt('驳回原因（可留空，申请人可见）');if(x===null)return;note=x;}
-  if(btn)btn.disabled=true;
-  api('/api/approval/resolve',{method:'POST',body:JSON.stringify({id,action,note})}).then(()=>load()).then(()=>{if(document.getElementById('mAppr').classList.contains('on'))openApprovals()}).catch(e=>{alert(e.message);if(btn)btn.disabled=false});
+  const run=(note)=>{if(btn)btn.disabled=true;api('/api/approval/resolve',{method:'POST',body:JSON.stringify({id,action,note})}).then(()=>load()).then(()=>{if(modalIsOpen('mAppr'))openApprovals()}).catch(e=>{showError(e.message);if(btn)btn.disabled=false})};
+  if(action==='reject'){askText({title:'驳回原因',body:'会展示给申请人，可留空直接提交。',placeholder:'例如：请先补充供应商比价',quick:['信息不全，请补充','需先与负责人确认','时间节点不适用','流程不对']}).then(v=>{if(v!==null)run(v)});return}
+  run('');
 }
-function withdrawAppr(id){if(!confirm('撤回这条申请？'))return;api('/api/approval/withdraw',{method:'POST',body:JSON.stringify({id})}).then(()=>load()).then(()=>{if(document.getElementById('mAppr').classList.contains('on'))openApprovals()}).catch(e=>alert(e.message))}
-function onSearch(v){QUERY=v.trim();saveFilters();render()}
-function clearSearch(){QUERY='';const el=document.getElementById('q');if(el)el.value='';F={owner:'',cat:'',status:''};SORT='pri';saveFilters();render()}
-function togglePin(id,pinned){api('/api/task/pin',{method:'POST',body:JSON.stringify({id,pinned})}).then(()=>load(true)).catch(e=>alert(e.message))}
+function withdrawAppr(id){askConfirm({title:'撤回申请',body:'撤回这条申请？撤回后需重新发起。',okText:'撤回',danger:true}).then(ok=>{if(!ok)return;api('/api/approval/withdraw',{method:'POST',body:JSON.stringify({id})}).then(()=>load()).then(()=>{if(modalIsOpen('mAppr'))openApprovals()}).catch(showError)})}
+let SEARCH_T=null,SEARCH_COMP=false;
+function onSearch(v){clearTimeout(SEARCH_T);SEARCH_T=setTimeout(()=>{const nv=(v||'').trim();if(nv===QUERY)return;QUERY=nv;saveFilters();render()},220)}
+function clearSearch(){QUERY='';const el=document.getElementById('q');if(el)el.value='';saveFilters();render()}
+function flashTask(id){const el=document.querySelector('#app [data-task="'+id+'"]');if(!el)return;const r=el.getBoundingClientRect();if(r.top<0||r.bottom>window.innerHeight)try{el.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(e){}el.classList.add('just-done');setTimeout(()=>el.classList.remove('just-done'),1150)}
+function togglePin(id,pinned){api('/api/task/pin',{method:'POST',body:JSON.stringify({id,pinned})}).then(()=>load(true)).then(()=>{toast(pinned?'已置顶到最前':'已取消置顶');flashTask(id)}).catch(showError)}
 const NEXT={todo:'doing',doing:'review',review:'done'};
 function matchF(t){if(F.status&&t.status!==F.status)return false;if(F.cat&&(t.category||'')!==F.cat)return false;if(F.owner){const o=+F.owner;if(!((t.owners||[]).includes(o)||(t.collaborators||[]).includes(o)||t.nodes.some(n=>n.member_id===o)))return false;}return true;}
 function onFilter(){const o=document.getElementById('fOwner'),c=document.getElementById('fCat'),s=document.getElementById('fStatus');F.owner=o.value;F.cat=c.value;F.status=s.value;saveFilters();render();}
@@ -947,16 +1123,16 @@ function exportCSV(){const rows=(DATA.tasks||[]).filter(matchQ).filter(matchF);
     lines.push([t.id,t.title,t.category||'',t.priority||'',stMap[t.status]||t.status,owners,t.start_date||'',t.due_date||'',t.nodes.length,dn,(t.nodes.length?Math.round(dn/t.nodes.length*100):0),(t.pinned?'是':''),(t.description||''),String(t.created_at||'').slice(0,10)].map(q).join(','));});
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='行政后勤任务_'+(DATA.today||'')+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1500);}
-function advanceStatus(id,status){api('/api/task/status',{method:'POST',body:JSON.stringify({id,status})}).then(d=>{if(d&&d.pending)toast(d.kind==='reopen'?'该任务已完结，重开需负责人审批，已提交「重开」申请，待批准后生效。':'该任务涉及其他协作人，已提交「完结」申请，待负责人负责人审核批准后生效。');if(status==='done'&&!(d&&d.pending))return archiveFlow(id);return load(true)}).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message));}
+function advanceStatus(id,status){api('/api/task/status',{method:'POST',body:JSON.stringify({id,status})}).then(d=>{if(d&&d.pending)toast(d.kind==='reopen'?'该任务已完结，重开需负责人审批，已提交「重开」申请，待批准后生效。':'该任务涉及其他协作人，已提交「完结」申请，待负责人负责人审核批准后生效。');if(status==='done'&&!(d&&d.pending))return archiveFlow(id);return load(true)}).then(()=>{if(modalIsOpen('mDetail'))openDetail(id);}).catch(showError);}
 let PRIORITY_BUSY=false;
-function setPriority(id,p){if(PRIORITY_BUSY)return;const t=DATA.tasks.find(x=>x.id===id);if(!t||(t.priority||'中')===p)return;PRIORITY_BUSY=true;api('/api/task/priority',{method:'POST',body:JSON.stringify({id,priority:p})}).then(()=>load(true)).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message||'调整失败')).finally(()=>{PRIORITY_BUSY=false});}
+function setPriority(id,p){if(PRIORITY_BUSY)return;const t=DATA.tasks.find(x=>x.id===id);if(!t||(t.priority||'中')===p)return;PRIORITY_BUSY=true;api('/api/task/priority',{method:'POST',body:JSON.stringify({id,priority:p})}).then(()=>load(true)).then(()=>{if(modalIsOpen('mDetail'))openDetail(id);}).catch(e=>showError(e.message||'调整失败')).finally(()=>{PRIORITY_BUSY=false});}
 function stopTaskLock(){if(TASK_LOCK_TIMER){clearInterval(TASK_LOCK_TIMER);TASK_LOCK_TIMER=null;}TASK_LOCK=null;TASK_LOCK_EXPIRES_AT=0;TASK_LOCK_HEARTBEATING=false;TASK_LOCK_LAST_HEARTBEAT=0;}
 function hideTaskConflict(){const box=document.getElementById('t_conflict');if(box)box.hidden=true;const cm=document.getElementById('t_conflict_msg');if(cm)cm.textContent='';const l=document.getElementById('t_conflict_latest');if(l){l.hidden=true;l.textContent='';}}
 function clearTaskLock(){stopTaskLock();TASK_LOCK_LOST=false;hideTaskConflict();}
 function releaseTaskLock(){const lk=TASK_LOCK;clearTaskLock();if(lk&&lk.token){api('/api/task/lock/release',{method:'POST',body:JSON.stringify({task_id:lk.task_id,token:lk.token})}).catch(()=>{});}}
 function markTaskLockLost(e){stopTaskLock();TASK_LOCK_LOST=true;const msg=(e&&e.message)||'编辑权已失效';if(typeof t_msg!=='undefined'&&t_msg){t_msg.textContent='';}const box=document.getElementById('t_conflict');if(box)box.hidden=false;const cm=document.getElementById('t_conflict_msg');if(cm)cm.textContent=msg+'。你的草稿还在，可先复制；保存已停用，请关闭后重新打开任务查看最新内容。';const l=document.getElementById('t_conflict_latest');if(l){l.hidden=true;l.textContent='';}const b=document.getElementById('t_save');if(b)b.disabled=true;}
 function taskDraftText(){const lines=[];const own=t_owner.options[t_owner.selectedIndex];lines.push('任务标题：'+(t_title.value||''));lines.push('负责人（主办）：'+(own?own.textContent.trim():'—'));const coll=[...t_collab.querySelectorAll('input:checked')].map(i=>{const l=i.closest('label');return l?l.textContent.trim():i.value;}).join('、')||'无';lines.push('协作参与人：'+coll);lines.push('类别：'+t_cat.value+'；优先级：'+t_pri.value+'；状态：'+(t_st.options[t_st.selectedIndex]?t_st.options[t_st.selectedIndex].textContent:t_st.value));lines.push('截止日期：'+(t_due.value||'—'));lines.push('详细说明：'+(t_desc.value||'—'));const nodes=[...tNodes.querySelectorAll('.nrow')].map((r,i)=>{const nm=r.querySelector('.nname').value.trim();const sel=r.querySelector('.nmem');const who=sel&&sel.options[sel.selectedIndex]?sel.options[sel.selectedIndex].textContent.trim():'';const due=r.querySelector('.ndue').value;const done=r.querySelector('.ndone')&&r.querySelector('.ndone').value==='true';return '节点 '+(i+1)+'：'+(nm||'（未填写）')+'｜执行人：'+(who||'—')+'｜截止：'+(due||'—')+(done?'｜已完成':'');});lines.push('工作节点：');if(nodes.length)lines.push(...nodes);else lines.push('无');const links=[...tLinks.querySelectorAll('.lrow')].map(r=>{const n=r.querySelector('.lname').value.trim();const u=r.querySelector('.lurl').value.trim();return (n||'链接')+'：'+u;}).filter(x=>x&&!x.endsWith('：'));lines.push('附件 / 链接：');if(links.length)lines.push(...links);else lines.push('无');return lines.join('\n');}
-function copyTaskDraft(){const txt=taskDraftText();const ok=()=>{const m=document.getElementById('t_conflict_msg');if(m)m.textContent='草稿已复制到剪贴板。';};const fallback=()=>{const ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();let copied=false;try{copied=document.execCommand('copy')}catch(e){}ta.remove();if(copied)ok();else alert('复制失败，请手动选择表单内容复制。');};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(ok).catch(fallback);}else fallback();}
+function copyTaskDraft(){const txt=taskDraftText();const ok=()=>{const m=document.getElementById('t_conflict_msg');if(m)m.textContent='草稿已复制到剪贴板。';};const fallback=()=>{const ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();let copied=false;try{copied=document.execCommand('copy')}catch(e){}ta.remove();if(copied)ok();else showError('复制失败，请手动选择表单内容复制');};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(ok).catch(fallback);}else fallback();}
 function showLatestTaskAfterConflict(){const id=+t_id.value;if(!id)return;const box=document.getElementById('t_conflict_latest');if(!box)return;box.hidden=false;box.textContent='加载中…';api('/api/bootstrap').then(d=>{DATA=d;ROLE=d.role||ROLE;render();const t=(d.tasks||[]).find(x=>x.id===id);if(!t){box.textContent='任务已不存在（可能已被删除）。';return;}const owners=(t.owners||[]).map(mName).filter(Boolean).join('、')||'—';const done=(t.nodes||[]).filter(n=>n.done).length;box.innerHTML='<b>最新内容</b>：'+esc(t.title)+' · '+esc(t.priority||'中')+'优先级 · '+esc(S[t.status]||t.status)+' · 截止 '+esc(t.due_date||'—')+' · 主办 '+esc(owners)+' · 节点 '+done+'/'+(t.nodes||[]).length+(t.description?'<br>说明：'+esc(t.description):'');}).catch(e=>{box.textContent='查看最新内容失败：'+e.message;});}
 function lockExpiry(v){if(typeof v==='number'&&isFinite(v))return v;const n=Date.parse(v);if(isFinite(n))return n;const num=Number(v);return isFinite(num)?num:0;}
 function startTaskLockWatch(){if(TASK_LOCK_TIMER)clearInterval(TASK_LOCK_TIMER);TASK_LOCK_TIMER=setInterval(()=>{if(TASK_LOCK&&!TASK_LOCK_LOST&&TASK_LOCK_EXPIRES_AT&&Date.now()>=TASK_LOCK_EXPIRES_AT){markTaskLockLost(new Error('编辑权已超时'));}},3000);}
@@ -985,10 +1161,10 @@ function unreadTotal(){return Object.keys(UNREAD_CMT||{}).reduce((s,k)=>s+((UNRE
 function refreshUnreadUI(){
   const total=unreadTotal();
   const btn=document.getElementById('btnCmtUnread');
-  if(btn){btn.style.display=total>0?'inline-flex':'none';btn.innerHTML=total>0?'<i class="urdot" aria-hidden="true"></i><span>沟通提醒（'+total+'）</span>':'';btn.setAttribute('aria-label',total>0?('沟通提醒：'+total+' 条未读新意见，点击查看'):'沟通提醒')}
+  if(btn){btn.style.display=total>0?'inline-flex':'none';btn.innerHTML=total>0?'<i class="urdot" aria-hidden="true"></i><span class="lbl-l">沟通提醒（'+total+'）</span><span class="lbl-s">沟通</span><span class="apprn">'+total+'</span>':'';btn.setAttribute('aria-label',total>0?('沟通提醒：'+total+' 条未读新意见，点击查看'):'沟通提醒')}
   const byId={};if(DATA&&DATA.tasks)DATA.tasks.forEach(t=>{byId[t.id]=t});
   document.querySelectorAll('[data-cmt-slot]').forEach(el=>{const t=byId[+el.getAttribute('data-cmt-slot')];if(t)el.innerHTML=cmtBadgeInner(t)});
-  if(typeof MODAL_OPEN!=='undefined'&&MODAL_OPEN==='mUnread')renderUnreadList();
+  if(modalIsOpen('mUnread'))renderUnreadList();
   refreshAssignUI();
 }
 function openUnreadCmt(){openBox('mUnread');renderUnreadList()}
@@ -1010,7 +1186,7 @@ function pollUnread(){
     UNREAD_CMT=(d&&d.unread)||{};ASSIGN_UNREAD=(d&&d.assign_unread)||{};const totals=(d&&d.totals)||{};
     if(DATA&&DATA.tasks){DATA.tasks.forEach(t=>{if(totals[t.id]!==undefined)t.comment_count=totals[t.id]});DATA.appr_result_unread=d.appr_result_unread||0;refreshApprBtn()}
     refreshUnreadUI();
-    if(typeof MODAL_OPEN!=='undefined'&&MODAL_OPEN==='mDetail'&&CMT_TASK&&document.getElementById('cmtList'))loadComments(CMT_TASK);
+    if(modalIsOpen('mDetail')&&CMT_TASK&&document.getElementById('cmtList'))loadComments(CMT_TASK);
   }).catch(()=>{});
 }
 setInterval(pollUnread,45000);
@@ -1026,22 +1202,22 @@ function markAllUnreadRead(){
   const btn=document.getElementById('btnCmtAllRead');if(btn)btn.disabled=true;
   const items=Object.keys(UNREAD_CMT||{}).map(k=>{const u=UNREAD_CMT[k];return u&&u.count?{task_id:+k,seen_at:Date.parse(u.last_at)||Date.now()}:null}).filter(Boolean);
   const prev=UNREAD_CMT;UNREAD_CMT={};refreshUnreadUI();CMT_READ_INFLIGHT++;
-  api('/api/comment/read-all',{method:'POST',body:JSON.stringify({items})}).then(()=>{toast('已全部标为已读')}).catch(()=>{UNREAD_CMT=prev;refreshUnreadUI()}).finally(()=>{CMT_READ_INFLIGHT=Math.max(0,CMT_READ_INFLIGHT-1);if(btn)btn.disabled=false;if(MODAL_OPEN==='mUnread')renderUnreadList()});
+  api('/api/comment/read-all',{method:'POST',body:JSON.stringify({items})}).then(()=>{toast('已全部标为已读')}).catch(()=>{UNREAD_CMT=prev;refreshUnreadUI()}).finally(()=>{CMT_READ_INFLIGHT=Math.max(0,CMT_READ_INFLIGHT-1);if(btn)btn.disabled=false;if(modalIsOpen('mUnread'))renderUnreadList()});
 }
 function addComment(id){if(CMT_SUBMITTING)return;const inp=document.getElementById('cmtInput');if(!inp)return;const v=(inp.value||'').trim();if(!v)return;
   const payload=JSON.stringify({task_id:id,body:v});if(CMT_SUBMIT_BODY!==payload){CMT_SUBMIT_BODY=payload;CMT_SUBMIT_KEY=newKey();}
   const key=CMT_SUBMIT_KEY;CMT_SUBMITTING=true;const btn=document.getElementById('cmtSend');if(btn){btn.disabled=true;btn.textContent='发送中…';}
-  api('/api/comment',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(()=>{if(CMT_TASK===id){inp.value='';CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';SESSION_FRESH[id]=null;loadComments(id,null);}}).catch(e=>alert(e.message)).finally(()=>{if(CMT_TASK===id){CMT_SUBMITTING=false;const b=document.getElementById('cmtSend');if(b){b.disabled=false;b.textContent='发送';}}});}
-function delComment(id){if(!confirm('删除这条沟通记录？'))return;api('/api/comment/delete',{method:'POST',body:JSON.stringify({id})}).then(()=>loadComments(CMT_TASK)).catch(e=>alert(e.message));}
+  api('/api/comment',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(()=>{if(CMT_TASK===id){inp.value='';CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';SESSION_FRESH[id]=null;loadComments(id,null);}}).catch(e=>showError(e.message)).finally(()=>{if(CMT_TASK===id){CMT_SUBMITTING=false;const b=document.getElementById('cmtSend');if(b){b.disabled=false;b.textContent='发送';}}});}
+function delComment(id){askConfirm({title:'删除沟通记录',body:'删除这条沟通记录？删除后其他同事也看不到了。',okText:'删除',danger:true}).then(ok=>{if(!ok)return;api('/api/comment/delete',{method:'POST',body:JSON.stringify({id})}).then(()=>loadComments(CMT_TASK)).catch(showError)})}
 function loadActivity(id){api('/api/activity?task_id='+id).then(rows=>{const el=document.getElementById('actList');if(!el)return;
   if(!rows.length){el.innerHTML='<div class="ddesc-empty">暂无动态</div>';return;}
   el.innerHTML=rows.map(a=>`<div class="act"><span class="act-dot"></span><div class="act-b"><b>${esc(a.actor||'系统')}</b> ${esc(a.action)}<span class="act-t">${fmtTime(a.created_at)}</span></div></div>`).join('');}).catch(()=>{const el=document.getElementById('actList');if(el)el.innerHTML='<div class="ddesc-empty">—</div>';});}
-function openDetail(id,fromUnread,fromAssign,synced){
+function openDetail(id,fromUnread,fromAssign,synced,noFocus){
   const uAs=ASSIGN_UNREAD[id];const curAsFresh=uAs?(uAs.since||0):null;const asLastMs=uAs?(Date.parse(uAs.last_at)||Date.now()):null;
   if(SESSION_ASSIGN[id]==null){if(curAsFresh!==null)SESSION_ASSIGN[id]=curAsFresh}else if(curAsFresh!==null&&curAsFresh<SESSION_ASSIGN[id]){SESSION_ASSIGN[id]=curAsFresh}
   if(uAs)markTaskAssignSeen(id,asLastMs);
   // 有未读新分派时本地节点数组可能还是旧的（轮询只更新计数）：先拉最新 bootstrap 再渲染详情（synced 保证最多重入一次）
-  if(!synced&&uAs){load(true).then(()=>{if(TOKEN)openDetail(id,fromUnread,fromAssign,true)});return}
+  if(!synced&&uAs){load(true).then(()=>{if(TOKEN)openDetail(id,fromUnread,fromAssign,true,noFocus)});return}
   const t=DATA.tasks.find(x=>x.id===id);if(!t)return;
   const uInfo=UNREAD_CMT[id];const curFresh=uInfo?(uInfo.since||0):null;
   if(SESSION_FRESH[id]==null){if(curFresh!==null)SESSION_FRESH[id]=curFresh}else if(curFresh!==null&&curFresh<SESSION_FRESH[id]){SESSION_FRESH[id]=curFresh}
@@ -1051,8 +1227,7 @@ function openDetail(id,fromUnread,fromAssign,synced){
   const tg=taskDueTag(t,DATA.today);const owners=(t.owners||[]).map(mName).filter(Boolean);const collab=(t.collaborators||[]).map(mName).filter(Boolean);
   const doneN=t.nodes.filter(n=>n.done).length;const pg=t.nodes.length?Math.round(doneN/t.nodes.length*100):0;
   const canPri=ROLE==='boss'||(t.owners||[]).includes(DATA.me);
-  let h='<button type="button" class="close" aria-label="关闭任务详情" onclick="closeBox(\'mDetail\')">✕ 关闭</button>';
-  h+=`<h3 id="detailTitle">${t.pinned?'★ ':''}${esc(t.title)}</h3>`;
+  let h='<div class="box-hd"><div class="bh-main"><h3 id="detailTitle">'+(t.pinned?'★ ':'')+esc(t.title)+'</h3></div><button type="button" class="close" aria-label="关闭任务详情" onclick="closeBox(\'mDetail\')">✕ 关闭</button></div><div class="box-bd">';
   h+=`<div class="dmeta"><span class="pill ${t.status==='done'?'p-done':t.status==='todo'?'p-soon':'p-today'}">${stMap[t.status]||t.status}</span>${priDot(t.priority)}${pendingBadgeFor(t)}<span class="pill p-soon">${t.ttype==='collab'?'协作':'独立'}</span>${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}${lockPill(t)}${t.category?`<span class="tag">${esc(t.category)}</span>`:''}</div>`;
   h+=`<div class="pri-set" role="group" aria-label="调整任务优先级"><span class="pri-set-l">优先级</span>${['高','中','低'].map(p=>`<button type="button" class="pri-opt pri-${priClass(p)} ${(t.priority||'中')===p?'on':''}" aria-pressed="${(t.priority||'中')===p}" onclick="setPriority(${t.id},'${p}')" ${canPri?'':'disabled'}>${p}</button>`).join('')}<span class="pri-hint">${canPri?'点击即可调整':'仅主办人或负责人可调整'}</span></div>`;
   h+=`<div class="dgrid"><div><span>截止日期</span><b>${esc(t.due_date||'—')}</b></div><div><span>节点进度</span><b>${doneN}/${t.nodes.length}（${pg}%）</b></div><div><span>主办 / 协作</span><b>${esc(owners.join('、')||'—')}${collab.length?' / '+esc(collab.join('、')):''}</b></div>${t.status==='done'&&t.completed_at?`<div><span>完成时间</span><b>${esc(fmtTime(t.completed_at))}</b></div>`:''}${t.start_date?`<div><span>开始日期</span><b>${esc(t.start_date)}</b></div>`:''}${t.created_at?`<div><span>创建于</span><b>${esc(String(t.created_at).slice(0,10))}</b></div>`:''}</div>`;
@@ -1065,28 +1240,42 @@ function openDetail(id,fromUnread,fromAssign,synced){
   h+='<div class="cmtadd"><input id="cmtInput" class="cmtin" maxlength="5000" aria-label="补充说明或沟通内容" placeholder="补充说明 / 沟通这条事项（回车发送）"><button id="cmtSend" class="mini pri" onclick="addComment('+t.id+')">发送</button></div>';
   h+='<div id="cmtList" class="cmtlist" aria-live="polite"><div class="ddesc-empty">加载…</div></div>';
   h+='<div class="dsec">动态记录</div><div id="actList" class="actlist"><div class="ddesc-empty">加载…</div></div>';
-  h+=`<div class="dfoot">${(ROLE==='boss'||isParticipant(t))&&NEXT[t.status]&&!isClosing(t)?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${ROLE==='boss'?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${(ROLE==='boss'||(t.owners||[]).includes(DATA.me))?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}<button class="ghost" onclick="closeBox('mDetail')">关闭</button></div>`;
-  document.getElementById('mDetailBox').innerHTML=h;openBox('mDetail');loadComments(t.id,freshSince);loadActivity(t.id);
-  if(fromUnread)setTimeout(()=>{if(MODAL_OPEN!=='mDetail'||CMT_TASK!==t.id)return;const target=document.querySelector('#cmtList .cmt.new')||document.getElementById('cmtList');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
-  else if(fromAssign)setTimeout(()=>{if(MODAL_OPEN!=='mDetail'||CMT_TASK!==t.id)return;const target=document.querySelector('#mDetail .node.new-assign');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
+  h+=`</div><div class="box-ft dfoot">${(ROLE==='boss'||isParticipant(t))&&NEXT[t.status]&&!isClosing(t)?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${ROLE==='boss'?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${(ROLE==='boss'||(t.owners||[]).includes(DATA.me))?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}<button class="ghost" onclick="closeBox('mDetail')">关闭</button></div>`;
+  document.getElementById('mDetailBox').innerHTML=h;openBox('mDetail',{focus:!noFocus});loadComments(t.id,freshSince);loadActivity(t.id);
+  if(fromUnread)setTimeout(()=>{if(!modalIsOpen('mDetail')||CMT_TASK!==t.id)return;const target=document.querySelector('#cmtList .cmt.new')||document.getElementById('cmtList');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
+  else if(fromAssign)setTimeout(()=>{if(!modalIsOpen('mDetail')||CMT_TASK!==t.id)return;const target=document.querySelector('#mDetail .node.new-assign');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
   var _ci=document.getElementById('cmtInput');if(_ci)_ci.onkeydown=function(e){if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();addComment(t.id);}};
 }
 
 function setBackgroundInert(on){['hd','mn','bottomnav'].forEach(id=>{const el=document.getElementById(id);if(!el)return;if(on)el.setAttribute('inert','');else el.removeAttribute('inert')})}
-function openBox(x){const el=document.getElementById(x);if(!el)return;
-  if(MODAL_OPEN==='mTask'&&x!=='mTask')releaseTaskLock();
-  if(MODAL_OPEN&&MODAL_OPEN!==x){const prev=document.getElementById(MODAL_OPEN);if(prev)prev.classList.remove('on');}
-  if(!MODAL_OPEN||MODAL_OPEN!==x){if(!MODAL_OPEN)MODAL_FOCUS=document.activeElement;MODAL_OPEN=x;}
-  el.classList.remove('closing');el.classList.add('on');setBackgroundInert(true);
-  requestAnimationFrame(()=>{if(MODAL_OPEN!==x)return;if(x==='mTask'){t_title.focus();return}if(x==='mSetup'){s_email.focus();return}if(x==='mMem'){f_name.focus();return}if(x==='mMemEdit'){me_email.focus();return}const f=el.querySelector('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled])');if(f&&f.getClientRects().length)f.focus();});
+// V1.11：弹窗支持叠层（审批面板上再弹「驳回原因」），并锁背景滚动、支持遮罩点击与系统返回键关闭
+function openBox(x,opts){const el=document.getElementById(x);if(!el)return;
+  const doFocus=!(opts&&opts.focus===false);
+  if(modalTop()==='mTask'&&x!=='mTask')releaseTaskLock();
+  if(MODAL_STACK.includes(x))MODAL_STACK=MODAL_STACK.filter(m=>m!==x);
+  else if(!MODAL_STACK.length)MODAL_FOCUS=document.activeElement;
+  MODAL_STACK.push(x);
+  el.classList.remove('closing');el.classList.add('on');
+  document.body.classList.add('modal-open');setBackgroundInert(true);
+  if(!MODAL_HIST){try{history.pushState({qwModal:1},'');MODAL_HIST=true}catch(e){}}
+  if(doFocus)requestAnimationFrame(()=>{if(modalTop()!==x)return;if(x==='mTask'){t_title.focus();return}if(x==='mSetup'){s_email.focus();return}if(x==='mMem'){f_name.focus();return}if(x==='mMemEdit'){me_email.focus();return}const f=el.querySelector('.box-bd input:not([type=hidden]):not([disabled]),.box-bd select:not([disabled]),.box-bd textarea:not([disabled]),.box-bd button:not([disabled]),a[href]')||el.querySelector('.box-hd button:not([disabled]),.box-ft button:not([disabled])');if(f&&f.getClientRects().length)f.focus();});
 }
-function closeBox(x){const el=document.getElementById(x);if(!el||!el.classList.contains('on')||el.classList.contains('closing'))return;if(x==='mTask')releaseTaskLock();el.classList.add('closing');
+function closeBox(x){const el=document.getElementById(x);if(!el||!el.classList.contains('on')||el.classList.contains('closing'))return;if(x==='mTask')releaseTaskLock();
+  MODAL_STACK=MODAL_STACK.filter(m=>m!==x);el.classList.add('closing');
   setTimeout(()=>{if(!el.classList.contains('closing'))return;el.classList.remove('on','closing');
-  if(MODAL_OPEN===x){MODAL_OPEN=null;setBackgroundInert(false);const f=MODAL_FOCUS;MODAL_FOCUS=null;setTimeout(()=>{if(MODAL_OPEN)return;if(f&&f.isConnected&&f.getClientRects().length){try{f.focus()}catch(e){}}else{const fb=btnTask&&btnTask.style.display!=='none'?btnTask:document.querySelector('.tab.on');if(fb&&fb.focus)try{fb.focus()}catch(e){}}},0);}
+  if(!MODAL_STACK.length){document.body.classList.remove('modal-open');setBackgroundInert(false);
+    if(MODAL_HIST){MODAL_HIST=false;try{history.back()}catch(e){}}
+    const f=MODAL_FOCUS;MODAL_FOCUS=null;setTimeout(()=>{if(MODAL_STACK.length)return;if(f&&f.isConnected&&f.getClientRects().length){try{f.focus()}catch(e){}}else{const fb=btnTask&&btnTask.style.display!=='none'?btnTask:document.querySelector('.tab.on');if(fb&&fb.focus)try{fb.focus()}catch(e){}}},0);}
   },180);
 }
-document.addEventListener('keydown',function(e){if(!MODAL_OPEN)return;const modal=document.getElementById(MODAL_OPEN);if(!modal)return;
-  if(e.key==='Escape'){e.preventDefault();closeBox(MODAL_OPEN);return}
+window.addEventListener('popstate',function(){MODAL_HIST=false;if(MODAL_STACK.length)closeBox(modalTop())});
+function taskFormJSON(){try{const g=id=>document.getElementById(id);return JSON.stringify({t:g('t_title').value,c:g('t_cat').value,p:g('t_pri').value,s:g('t_st').value,d:g('t_due').value,o:g('t_owner').value,co:[...g('t_collab').querySelectorAll('input:checked')].map(i=>i.value),n:[...g('tNodes').querySelectorAll('.nrow')].map(r=>[r.querySelector('.nname').value,r.querySelector('.nmem').value,r.querySelector('.ndue').value,r.querySelector('.ndone').value]),l:[...g('tLinks').querySelectorAll('.lrow')].map(r=>[r.querySelector('.lname').value,r.querySelector('.lurl').value]),x:g('t_desc').value})}catch(e){return ''}}
+function taskFormDirty(){return !!TASK_FORM_SNAP&&taskFormJSON()!==TASK_FORM_SNAP}
+// 关闭前拦截：任务表单有未保存改动时先确认，避免手机上误点遮罩丢草稿
+function requestCloseModal(x){if(x==='mTask'&&taskFormDirty()){askConfirm({title:'还有未保存的内容',body:'关闭后这次填写的修改不会保存。可以先「复制我的草稿」再关闭。',okText:'仍要关闭',cancelText:'继续编辑',danger:true}).then(ok=>{if(ok)closeBox(x)});return}closeBox(x)}
+document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)requestCloseModal(m.id)}));
+document.addEventListener('keydown',function(e){if(!MODAL_STACK.length)return;const modal=document.getElementById(modalTop());if(!modal)return;
+  if(e.key==='Escape'){e.preventDefault();requestCloseModal(modalTop());return}
   if(e.key!=='Tab')return;
   const items=[...modal.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(el=>el.getClientRects().length>0);
   if(!items.length){e.preventDefault();return}
@@ -1094,6 +1283,25 @@ document.addEventListener('keydown',function(e){if(!MODAL_OPEN)return;const moda
   if(e.shiftKey&&(act===first||!modal.contains(act))){e.preventDefault();last.focus()}
   else if(!e.shiftKey&&(act===last||!modal.contains(act))){e.preventDefault();first.focus()}
 });
+// V1.11：应用内对话框替代原生 prompt/confirm/alert（手机 WebView 里原生框又丑又易被键盘挡住）
+let DIALOG_RES=null;
+function showDialog(o){return new Promise(res=>{const box=document.getElementById('dlgBox');let h='<div class="box-hd"><div class="bh-main"><h3 id="dlgTitle">'+esc(o.title||'')+'</h3></div><button type="button" class="close" aria-label="关闭" onclick="dlgEnd(null)">✕</button></div><div class="box-bd">';
+  if(o.body)h+='<div class="dlg-body">'+o.body+'</div>';
+  if(o.input){h+='<textarea id="dlgInput" class="tdesc" rows="3" style="margin-top:'+(o.body?'12':'0')+'px" placeholder="'+esc(o.placeholder||'')+'" aria-label="'+esc(o.inputLabel||'内容')+'">'+esc(o.value||'')+'</textarea>';
+    if(o.quick&&o.quick.length)h+='<div class="chips" style="margin-top:10px">'+o.quick.map((q,i)=>'<button type="button" class="chip" data-quick="'+i+'">'+esc(q)+'</button>').join('')+'</div>'}
+  h+='</div><div class="box-ft">';
+  if(o.cancelText!==null)h+='<button type="button" onclick="dlgEnd(null)">'+esc(o.cancelText||'取消')+'</button>';
+  h+='<button type="button" class="'+(o.danger?'danger':'pri')+'" onclick="dlgOk()">'+esc(o.okText||'确定')+'</button></div>';
+  box.innerHTML=h;DIALOG_RES=res;openBox('mDialog');
+  const qc=box.querySelectorAll('[data-quick]');qc.forEach(b=>b.addEventListener('click',()=>{const inp=document.getElementById('dlgInput');if(!inp)return;inp.value=(inp.value.trim()?inp.value.trim()+'；':'')+b.textContent.trim();inp.focus()}));
+  if(o.input)setTimeout(()=>{const i=document.getElementById('dlgInput');if(i)i.focus()},80);
+})}
+function dlgOk(){const el=document.getElementById('dlgInput');dlgEnd(el?el.value.trim():'')}
+function dlgEnd(val){const r=DIALOG_RES;DIALOG_RES=null;closeBox('mDialog');if(r)r(val)}
+function askConfirm(o){return showDialog(Object.assign({okText:'确定',cancelText:'取消'},o)).then(v=>v!==null)}
+function askAlert(o){return showDialog(Object.assign({okText:'知道了',cancelText:null},o)).then(()=>true)}
+function askText(o){return showDialog(Object.assign({okText:'提交',cancelText:'取消',input:true},o))}
+function showError(msg){toast('⚠ '+(msg||'操作失败'),4200)}
 function openSettings(){s_name.value=(DATA&&DATA.me_profile.name)||'';const cur=(DATA&&DATA.me_profile.email)||'';s_email.value=/@example\.com$/i.test(cur)?'':cur;s_code.value='';s_msg.textContent='';openBox('mSetup')}
 function saveSetup(){const e=s_email.value.trim(),c=s_code.value.trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){s_msg.textContent='请填写正确的邮箱地址';return}if(c&&c.length<4){s_msg.textContent='口令至少 4 位';return}
   const btn=document.getElementById('setup_save');if(btn.disabled)return;btn.disabled=true;
@@ -1104,10 +1312,12 @@ function openMember(){memMsg.textContent='';openBox('mMem')}
 function saveMember(){const btn=document.getElementById('mem_save');if(btn&&btn.disabled)return;const b={name:f_name.value,email:f_email.value,category:f_cat.value,code:f_code.value,wechat_notify:f_wx.checked};if(!b.name){memMsg.textContent='请填写姓名';return}if(btn)btn.disabled=true;api('/api/member/add',{method:'POST',body:JSON.stringify(b)}).then(d=>{memMsg.textContent='已添加，口令：'+(d.code||b.code);f_name.value=f_email.value=f_cat.value=f_code.value='';load();setTimeout(()=>closeBox('mMem'),1200)}).catch(e=>memMsg.textContent='失败：'+e.message).finally(()=>{if(btn)btn.disabled=false})}
 function openMemEdit(id){const m=DATA.members.find(x=>x.id===id);if(!m)return;me_id.value=id;me_name.textContent='编辑成员 · '+m.name;me_email.value=(m.email&&!/@example\.com$/i.test(m.email))?m.email:'';me_cat.value=m.category||'';me_code.value='';me_role.value=m.role||'member';me_active.checked=m.active!==false;me_msg.textContent='';me_msg.style.color='';openBox('mMemEdit')}
 function saveMemEdit(){const id=+me_id.value;const m=DATA.members.find(x=>x.id===id);if(!m)return;const b={member_id:id,email:me_email.value.trim(),category:me_cat.value,active:me_active.checked,role:me_role.value};if(me_code.value.trim())b.code=me_code.value.trim();
-  if(m.active!==false&&!b.active&&!confirm('停用后「'+m.name+'」将无法登录，历史任务与记录会保留。确定停用？'))return;
+  if(m.active!==false&&!b.active){askConfirm({title:'停用账号',body:'停用后「'+esc(m.name)+'」将无法登录，历史任务与记录会保留。确定停用？',okText:'停用',danger:true}).then(ok=>{if(ok)saveMemEditGo(id,b)});return}
+  saveMemEditGo(id,b)}
+function saveMemEditGo(id,b){const m=DATA.members.find(x=>x.id===id);if(!m)return;
   const btn=document.getElementById('me_save');if(btn.disabled)return;btn.disabled=true;const selfPwd=id===DATA.me&&!!b.code;
   api('/api/member/update',{method:'POST',body:JSON.stringify(b)}).then(()=>{me_msg.style.color='var(--ok)';me_msg.textContent='已保存 ✓';if(selfPwd){setTimeout(()=>{closeBox('mMemEdit');needLogin('口令已修改，请重新登录')},600)}else{load();setTimeout(()=>{closeBox('mMemEdit');me_msg.style.color=''},700)}}).catch(e=>me_msg.textContent='失败：'+e.message).finally(()=>{btn.disabled=false})}
-function reactivateMember(id){const m=DATA.members.find(x=>x.id===id);if(!m)return;if(!confirm('恢复启用「'+m.name+'」？恢复后该成员可立即登录。'))return;api('/api/member/update',{method:'POST',body:JSON.stringify({member_id:id,active:true})}).then(()=>load()).catch(e=>alert(e.message))}
+function reactivateMember(id){const m=DATA.members.find(x=>x.id===id);if(!m)return;askConfirm({title:'恢复启用账号',body:'恢复启用「'+esc(m.name)+'」？恢复后该成员可立即登录。',okText:'恢复启用'}).then(ok=>{if(!ok)return;api('/api/member/update',{method:'POST',body:JSON.stringify({member_id:id,active:true})}).then(()=>load()).catch(showError)})}
 
 function memSelect(v,ms){return (ms||optMembers()).map(m=>`<option value="${m.id}" ${m.id===v?'selected':''}>${esc(m.name)}${m.active===false?'（已停用）':''}</option>`).join('')}
 function optMembers(){return (DATA.members||[]).filter(m=>m.active!==false)}
@@ -1117,14 +1327,14 @@ function addNode(){tNodes.insertAdjacentHTML('beforeend',nodeRowForm({}))}
 function linkRowForm(l){l=l||{};return `<div class="lrow"><input type="text" class="lname" aria-label="链接名称" placeholder="名称，如：场地报价单" value="${esc(l.name||'')}"><input type="url" class="lurl" aria-label="链接地址" placeholder="https://…（粘贴链接）" value="${esc(l.url||'')}"><button class="mini" type="button" aria-label="删除链接" onclick="this.closest('.lrow').remove()">✕</button></div>`}
 function addLink(){tLinks.insertAdjacentHTML('beforeend',linkRowForm({}))}
 function openTask(id){t_msg.textContent='';nid=0;t_ndel.value='';TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;
-  const t=id?DATA.tasks.find(x=>x.id===id):null;if(id&&!t){alert('任务不存在或已删除');return}
+  const t=id?DATA.tasks.find(x=>x.id===id):null;if(id&&!t){showError('任务不存在或已删除');return}
   const seq=++TASK_OPEN_SEQ;
   if(TASK_LOCK)releaseTaskLock();else clearTaskLock();
   if(id){
     api('/api/task/lock',{method:'POST',body:JSON.stringify({task_id:id})}).then(d=>{
       if(seq!==TASK_OPEN_SEQ){api('/api/task/lock/release',{method:'POST',body:JSON.stringify({task_id:id,token:d.token})}).catch(()=>{});return;}
       clearTaskLock();TASK_LOCK={task_id:id,token:d.token,expires_at:d.expires_at};TASK_LOCK_EXPIRES_AT=lockExpiry(d.expires_at);TASK_LOCK_LAST_HEARTBEAT=Date.now();startTaskLockWatch();buildTaskForm(t,id);
-    }).catch(e=>{if(seq!==TASK_OPEN_SEQ)return;if(e.code==='LOCKED'){const who=(e.lock&&e.lock.holder_name)||'他人';alert('该任务正在被 '+who+' 编辑，请稍后再试');}else alert(e.message||'无法打开任务');});
+    }).catch(e=>{if(seq!==TASK_OPEN_SEQ)return;if(e.code==='LOCKED'){const who=(e.lock&&e.lock.holder_name)||'他人';askAlert({title:'该任务正在被编辑',body:esc(who)+' 正在编辑这个任务，为避免互相覆盖，请等他关闭编辑后再试。'});}else showError(e.message||'无法打开任务');});
   }else buildTaskForm(null,0);
 }
 function buildTaskForm(t,id){
@@ -1140,6 +1350,7 @@ function buildTaskForm(t,id){
   try{const ah=document.getElementById('t_apprhint');if(ah)ah.style.display=ROLE==='boss'?'none':'block'}catch(e){}
   const sb=document.getElementById('t_save');if(sb){sb.disabled=TASK_LOCK_LOST;sb.textContent=ROLE==='boss'?'保存并分派':'提交发布'}
   openBox('mTask');
+  TASK_FORM_SNAP=taskFormJSON();
 }
 function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();if(!title){t_msg.textContent='请填写任务标题';return}
   const owner=+t_owner.value;const collab=[...t_collab.querySelectorAll('input:checked')].map(i=>+i.value).filter(x=>x!==owner);
@@ -1152,19 +1363,92 @@ function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();i
   if(isEdit){if(!TASK_LOCK||TASK_LOCK_LOST||TASK_LOCK.task_id!==isEdit){markTaskLockLost(new Error('编辑权已失效'));return}body.id=isEdit;body.node_delete=(t_ndel.value?t_ndel.value.split(','):[]).map(Number).filter(Boolean);body.lock_token=TASK_LOCK.token}
   const payload=JSON.stringify(body);if(TASK_SUBMIT_BODY!==payload){TASK_SUBMIT_BODY=payload;TASK_SUBMIT_KEY=newKey()}
   const key=TASK_SUBMIT_KEY;TASK_SUBMITTING=true;const sb=document.getElementById('t_save');if(sb){sb.disabled=true;sb.textContent='保存中…'}
-  api(isEdit?'/api/task/update':'/api/task/add',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(d=>{clearTaskLock();TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';closeBox('mTask');if(d&&d.pending)alert('该工作涉及其他同事，已提交发布申请，待负责人负责人审核批准后自动发布。');load()}).catch(e=>{if(e.code==='LOCK_LOST'||e.code==='LOCKED')markTaskLockLost(e);else t_msg.textContent='失败：'+e.message}).finally(()=>{TASK_SUBMITTING=false;const b=document.getElementById('t_save');if(b){b.disabled=TASK_LOCK_LOST;b.textContent='保存并分派'}})}
-function delTask(id,btn){if(!confirm(ROLE==='boss'?'确定删除该任务及其所有节点？此操作不可撤销。':'确定删除该任务及其所有节点？若任务涉及其他同事，将转为提交删除申请，负责人批准后生效。'))return;if(btn)btn.disabled=true;api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(d=>{if(d&&d.pending)alert('该任务涉及其他协作人，已提交删除申请，待负责人负责人审核批准后生效。');return load()}).catch(e=>{if(btn)btn.disabled=false;alert(e.message)})}
+  api(isEdit?'/api/task/update':'/api/task/add',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(d=>{clearTaskLock();TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_FORM_SNAP='';closeBox('mTask');if(d&&d.pending)askAlert({title:'已提交发布申请',body:'该工作涉及其他同事，需负责人审核批准后自动发布。可在「我的申请」里查看进度。'});load()}).catch(e=>{if(e.code==='LOCK_LOST'||e.code==='LOCKED')markTaskLockLost(e);else showError(e.message||'保存失败')}).finally(()=>{TASK_SUBMITTING=false;const b=document.getElementById('t_save');if(b){b.disabled=TASK_LOCK_LOST;b.textContent=ROLE==='boss'?'保存并分派':'提交发布'}})}
+function delTask(id,btn){const t=(DATA&&DATA.tasks||[]).find(x=>+x.id===+id);const tip=ROLE==='boss'?'确定删除该任务及其所有节点？此操作不可撤销。':'确定删除该任务及其所有节点？若任务涉及其他同事，将转为提交删除申请，负责人批准后生效。';
+  askConfirm({title:'删除任务 · '+((t&&t.title)||''),body:tip,okText:'删除',danger:true}).then(ok=>{if(!ok)return;if(btn)btn.disabled=true;api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(d=>{if(d&&d.pending)return askAlert({title:'已提交删除申请',body:'该任务涉及其他协作人，已提交删除申请，待负责人审核批准后生效。'}).then(()=>load());return load()}).catch(e=>{if(btn)btn.disabled=false;showError(e.message)})})}
 
 let remCache=[];
 function openReminders(){openBox('mRem');remHint.textContent=ROLE==='boss'?'你是负责人：这里按人预览全员每天 08:30 将收到的邮件内容（含临期/逾期节点、未读沟通和超 24 小时待审申请），一人一天一封。':'这里是你本人今天需要跟进的事项（临期/逾期节点与未读沟通），与每天 08:30 发到你邮箱的提醒内容一致。';rlist.innerHTML='<div class="empty">计算中…</div>';remActions.style.display='none';api('/api/reminders/preview').then(d=>{remCache=d.items||[];if(!remCache.length){rlist.innerHTML='<div class="empty">今天没有需要提醒的事项 🎉</div>';return}rlist.innerHTML=remCache.map(i=>`<div class="rmt"><h4>${esc(i.name)} <span class="tag">${i.email?esc(i.email):'未填邮箱'}</span>${i.wechat_notify?'<span class="tag">+微信</span>':''}</h4><pre>${esc(i.content)}</pre></div>`).join('');remActions.style.display=ROLE==='boss'?'flex':'none'}).catch(e=>{rlist.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
-function copyReminders(){const txt=remCache.map(i=>`【${i.name} ${i.email||'无邮箱'}】\n${i.content}`).join('\n\n');navigator.clipboard.writeText(txt).then(()=>alert('催办清单已复制到剪贴板')).catch(()=>{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();alert('已复制')})}
-function resetSent(){if(!confirm('确定重置今天的“已发送”记录吗？\n\n重置后，只要今天再次运行发信脚本，所有仍有未完成事项的同事（包括今天早上已经收到过的人）都会重新收到一封工作提醒邮件。'))return;api('/api/confirm/reset',{method:'POST',body:'{}'}).then(()=>toast('已重置今日发送记录（需手动运行脚本才会重发）')).catch(e=>alert(e.message))}
+function copyReminders(){const txt=remCache.map(i=>`【${i.name} ${i.email||'无邮箱'}】\n${i.content}`).join('\n\n');navigator.clipboard.writeText(txt).then(()=>toast('催办清单已复制到剪贴板')).catch(()=>{const ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();let okc=false;try{okc=document.execCommand('copy')}catch(e){}ta.remove();toast(okc?'已复制到剪贴板':'复制失败，请长按文本手动复制')})}
+function resetSent(){askConfirm({title:'重置今日已发记录',body:'重置后，只要今天再次运行发信脚本，所有仍有未完成事项的同事（包括今天早上已经收到过的人）都会重新收到一封工作提醒邮件。',okText:'确定重置',danger:true}).then(ok=>{if(!ok)return;api('/api/confirm/reset',{method:'POST',body:'{}'}).then(()=>toast('已重置今日发送记录（需手动运行脚本才会重发）')).catch(showError)})}
+/* V1.11 手机交互收尾 */
+function closeMoreMenu(){const m=document.getElementById('moreMenu');if(!m||m.hidden)return;m.hidden=true;const b=document.getElementById('btnMore');if(b)b.setAttribute('aria-expanded','false')}
+function toggleMoreMenu(e){if(e)e.stopPropagation();const m=document.getElementById('moreMenu');if(!m)return;if(!m.hidden){closeMoreMenu();return}const mw=document.getElementById('mmWho');if(mw&&DATA)mw.textContent=(ROLE==='boss'?'负责人视图':'个人视图')+' · '+mName(DATA.me);const hd=document.getElementById('hd');m.style.top=((hd?hd.getBoundingClientRect().bottom:96)+6)+'px';m.hidden=false;const b=document.getElementById('btnMore');if(b)b.setAttribute('aria-expanded','true')}
+function mmGo(fn){closeMoreMenu();try{fn()}catch(e){}}
+document.addEventListener('click',e=>{const m=document.getElementById('moreMenu');if(!m||m.hidden)return;if(m.contains(e.target))return;if(e.target.closest&&e.target.closest('#btnMore'))return;closeMoreMenu()},true);
+// 节点整行可点：手机上小方框太难瞄；他人节点点上去说明原因而不是没反应
+app.addEventListener('click',e=>{const row=e.target.closest?e.target.closest('.node'):null;if(!row)return;if(e.target.closest('input,a,button,.tag,.pill,.closedvia-tag'))return;const inp=row.querySelector('input');if(!inp)return;if(inp.disabled){const tg=row.querySelector('.tag');toast('该节点由 '+(tg?tg.textContent.trim():'他人')+' 负责，仅本人或负责人可勾选');return}inp.click()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMoreMenu()});
+// 跨 640px 断点重绘：卡墙下钻在「抽屉」与「右侧面板」两种形态之间切换
+try{const MQ640=matchMedia('(max-width:640px)');const onMq640=()=>{if(DATA)render()};if(MQ640.addEventListener)MQ640.addEventListener('change',onMq640);else if(MQ640.addListener)MQ640.addListener(onMq640)}catch(e){}
+try{const q0=document.getElementById('q');if(q0){q0.addEventListener('compositionstart',()=>{SEARCH_COMP=true});q0.addEventListener('compositionend',()=>{SEARCH_COMP=false;onSearch(q0.value)});q0.addEventListener('input',()=>{if(!SEARCH_COMP)onSearch(q0.value)})}}catch(e){}
 l_name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();l_code.focus()}});
 l_code.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();doLogin()}});
 ['input','change','keydown','click'].forEach(ev=>document.getElementById('mTask').addEventListener(ev,e=>noteTaskActivity(e),true));
 try{document.getElementById('ver').textContent=APP_VERSION}catch(e){}
 try{if(localStorage.getItem('wb_rail_collapsed')==='1')document.body.classList.add('rail-collapsed')}catch(e){}
 if(TOKEN){enterApp()}else{needLogin()}
+/* V1.11-CAPSULE-BEGIN */
+// 右下角平台胶囊：换用用户提供的「新中轴办公」图标与略缩字号文案，
+// 点击/键盘激活跳转到新中轴办公系统；胶囊白底圆角、阴影、悬浮展开提示沿用平台原样。
+(function(){
+  var TARGET_URL='https://gdgzxz.pmsroad.com/xzz-hms-pro/#/Hms/Home';
+  var ICON_URL='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC8AAAA3CAIAAAATwIQNAAALJElEQVR4AcyYCXBV1RnHv3PvfftL8rJBQhIgEMSA2AZZXNBWQFtbFxha6shoHW3r1HacIlad1nYAu1jasTq2Dq3UbZDWDQsRsUUFtRSwEKBaZCf7+pK3JG+7955z+r/vkmeAl5Aojr757sl3z/m+7/zed75z7n1R5Ofpo9Cn8+l4e1Wibf9IY39aNJKnpOSfFxqeCEtT/7zQSGGQFJ89jRRcClOYSZGKkpQjAjrHdSMFT3Z+0Hd8m9Dj0EeEAuNzTENSxJreO7FucfTgJiPWKfnISucc0zBFc/hG8WQYEqpbG2/dh288fDnHNMSY4vIrmgcEsfpdwR1roAxfzjUNkaK5VHcuCCQ3HP5iKMOXc0/DVKfi9IOAqQ7N+5nTKKDxggabW/UWQhm+fKLcSJwreh9PRnkyYkmqV5pJpERx+ECAldI8ASjDl49DI4VhxrpijTsjBzf17FvXU/dM9+6nevY83bP32cihzaSozOEGAWNkFxAN+zMyGim4Hm6IHtrc9e/HTjy36MTahU2v3NFce1fLpqXNr/6oecMP0QojoWhpGtWB/TVsEstwBDQi1Rurf6dj6y8bXvx2+1sPGtFWyhz8TCEIEVZK7znBVGc6tqK4rCWz9OFdyvDMiCdC3XXPNNXeFXzvCTyf4aU4PM7AuJxJV+VNuSFwwTcCFyzKq77eN/YSYcRO0kihOFywlFxHwqCcVYZFY0SagztXt7x6d7L9A0ISnP7cqvkF028d/aX7xi1+tnLJS5U3PV950wuVS16suP4xz6gpOJHJ+nCmuZAtlFfkwAaUmtU35HV2GqB0/uux1s0/kabBSPWMnlY447byBasrFjxedPH3Hf6S/rkJKXHkVWi5Y5iiElZNCuyv6JE3Wl5b1vr6faH9f8O+Q/8QchYaHg8Fdz3Ztf1xKXHmu33jLy+Zv7zsmlWuwolDBMWBjFEpBDElcrBWD9Xr4cauHX+IHn4dq4ahwWQoGsmN6MF/dO96UqRiJFWUSOnVDwYuWIj8DxYu3c8IB5+wkoMrMHWRr+JiYiwVPNy1/dFk54dpm+zNUDSp4NHgzqf0niYS5KuYVTL/AX/lnOxhzuyVxCSwWE7VvNFX/tQzeipMYo07Orc/KoUJPasMSoN8RN6vjZ3YBRRn3tjSq3/uGzsra4jTO6WUAnvfQkFuUEM5E75cOOsOR04pLEN71/Ye2wolqwxKo4eaQnXrRaKXpFJ8+Q9yq7+S1T9bpyRUDFaKVCmsnw2K0xeYsgALzVQnzvGOrb8Qel82R8pOI4XZd3xnvGk/itdbMaNg5s1ZnbN3Sik5t0pHqtiGto0jrzx/2mJnbjn68Ujpq99u95/WDkJjJMN7X0EsprgKZ9+ieQtOcxviFltJcpOsolEQIWPpG3eZt3w2Yw6Mhvaty/QPVLLT6JG22NGdJJirqMo3fjbT0if9QL8hdMmxGQkrJRShJzOGqieQO/lriuYjLhPNdUakJTOUUbLTxOv3mH09JMk/fqYzUJaxHo4iBZeGDl/iQiROqY+cqrmqOx81bsbC8Za6M6Nlp7ESgy2quNylU1Vf9mUyws2xhj1nRiTQ4FemIJEyeLx3oIEjb4x7VDXSxpO9yY6DA4dsPTtNvOG/JJjmyXfmV+B0t00zLb598N01zS/f37rhZ93bcTaekgDJTaGnUP7EyewNZ7xsxVs+kyQTyUSqu97uGdhmp0l11iOfiif/zMTweLjrrT+2v/ZQz3+ejx7Y0rb5oa63VxthFIG046ZpEmTdOcxoyO7MtK7i80jgxcPkfd3C+KiqbIPsNGY0CB/F4cVRYdtlWp6IhPdtTAUbYKA6/Tnnz8VTs2PL77t3PifThyxKWCTjGCXOjJ7OjKOtaLml1hCOJD0p9JjdmWmz0yDVJBlTHEr/bjKind071kmcZhLHCb4dIWjpdctLvnqfZ+z06MFtbZt+1bpxBeJaNKk43KXO9a429AwUBT+1JCMBEaiwgUPQs9MoqoewRbmwphc8uO2JhqfvbKv9dev65YmWDwmrgHCSAjU3uIoqGWPYPqn2I+HdLyGiMHSewFOWiKt6Zyt6Bgped1ADECKVFG3gEHQF15mievNBI5IJkYwH33m2fdPD4T21ydbDXVufCNVt5Ik+KUkKdrLAAZcWaRgIJc2USPbBnYSqtzehZ6Agx9aQJKY47TfDgaPZaZwFY0ky3hcxY6HYibpUl/UY1zx5hZcuyZs6n6kuO2J/IEbp5AMRjDwRlaZJEjucp9qasLD9ZtZfPVhPkjGpqu48RbNe5q3e/is7jaesWgoyot1mqJ3SDx3GtOJ5d5Zcc7d3fA1TnSTpFCBJFoogrKzZ2w1ficxxjffFzZ6O/rmsv/GGvXDE4eEIlJNivSJavf1Xdhr/pJnwEalUsvWYGY9CJ1K842ocBWVIsXUr0vmwo/SjkGSSm0Z6PxI6U0JymWw6Zluh5fFwovF9uKtOn3v0JPScJoPQVM9hSKOg2LE6o7uNJOYGRv9XsRODMs8EQw/Ezk2kkyQxckpDYOJ4/ZGMVd+RHUYkSJIproCn4ouZ/oyiZLSBiiO/xDfhIsSKHdufaDkiTcS1gCwbSWRLhga30EXagJtGuIOgGzjiCEoqQyN4uK6W44VJMHfJZNeoCVa0U6/sNIrTmz/regJDvI9HwhJbHVNmPJEqzId2YA8MsDqgQalJYszFsIclJY4fovQndnx37Oh70jBJ0QLTb1A066dWeuSjJjsNU7WcqXPcZZMBZPlLBYqVEtsRs0KQD/sWrUQaCAY4+vTuFih4f2AodqJ4w2GJ2o5HQ7vWJ1uPIo4zUBGouQ5OZ0p2Gnw1d9mkwKxrUbzW/6ANvHKrmOOkf//c9q29mwglLJgwkgZyI8hVOlH15cKA90WNztbo/7b17HxFpBKgKb32Hs2fj6EzZRAaws+4nPzZX/dOqIG/5FIaEp+T/sgKlgntyXuSoMWtJL2rSei6lMxbOU3LK8K4NI3Qrs3tGx/Wgy0kmH/ynPxLbyRilO0zKA0x5q2aXnjFYs1fQCgg3ex+869GpMsKYqOgtW7Sl7SWCVCJlkMwhjiLx7orqpiiCj3R/vffxI7ukZxruaPKFq9Q3dZ/vtJupzeD0xDh5C6avyRvxjVMcRKXkd1bGv90b7LpCGa1JJ0MKx5QoEMkJZsPAkVx+x15ozxjq5hXUwp1PdKK4lM0z5iF9/smXmS5DHINRQMXLaeg4tbl/imXYA4ej4fe3dC4+t5EvTWlBQQLWwCEVAmWaDhAkuGfj4rmFrJHKUiRg5OQTHUVX/Xdgku/qTg9tkfW9iw0WC9n0ZiJ9/4l9wtXAAinc6L5qBEKSUMhrsj0Y9KKa9FYixU/8QEJZkbCjWvuD25biy1GgvC/leIrbyldsFTLtSrJsh/kOhsN3BhzFpZWPfDc6Ou+x1QHcUFcEidp0IGl8w49sLDthUf0jnZpMD3YZfT0SJOZ0Wiqs5kn4hIomqd00Y/Lbl7pCJTguyHeEDIMGnjjmZlbUH77ysplq91leJVMH7uCjO6O6O43I7v+aYZCZDIRT4HSEgFcSZJ8E2rOW7GxdNE9mi9wVhTMMzwaGBKp3pyiuYvPX1VbcftK16hxZBUKjn8hTY7KwIqQJKsVmFfzT5oxYemfq1dtyZl6GdMc6QBnb0ZAYwVTFGdxeemNSy98el/1b18rvXFZ7vS57jFVmr9Qyyn0VFQHLrm2/LaVUx55u/p3bxTNW6K4vECzHId3jZDGDsoYczhzaq6o+M6K81dtvPCZ/dPXN05/uXHamt3nLX9+zLeW+SbVwGBEHHbgj0Vju34K7f8BAAD//2njBpsAAAAGSURBVAMAcCcLPCzEPtsAAAAASUVORK5CYII=';
+  function paintCapsule(){
+    var foot=document.getElementById('mulepage-footer');
+    if(!foot)return false;
+    var link=document.getElementById('mulepage-footer-link');
+    if(link)link.setAttribute('aria-label','打开新中轴办公');
+    if(link&&!link.dataset.xzBound){
+      link.dataset.xzBound='1';
+      var go=function(e){
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.open(TARGET_URL,'_blank','noopener');
+      };
+      link.addEventListener('click',go,true);
+      link.addEventListener('keydown',function(e){
+        if(e.key==='Enter'||e.key===' ')go(e);
+      },true);
+    }
+    var brand=foot.querySelector('.mulepage-footer-brand');
+    if(brand)brand.style.setProperty('max-width','112px','important');
+    var mark=foot.querySelector('.mulepage-brand-mark');
+    if(!mark||!mark.shadowRoot)return false;
+    var sr=mark.shadowRoot;
+    mark.style.setProperty('line-height','1','important');
+    mark.style.setProperty('gap','4px','important');
+    if(!sr.querySelector('.xz-capsule-st')){
+      sr.innerHTML='<style class="xz-capsule-st">'
+        +':host{display:inline-flex!important;align-items:center!important;gap:4px!important;line-height:1!important}'
+        +'.xz-ico{display:block;width:auto!important;height:20px!important;max-width:20px!important;object-fit:contain;border-radius:3px}'
+        +'.xz-txt{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",sans-serif;'
+        +'font-size:12px;font-weight:600;line-height:20px;color:rgba(0,0,0,.64);white-space:nowrap;letter-spacing:0}'
+        +'@media (hover:hover) and (pointer:fine){.xz-txt{color:rgba(0,0,0,.48);font-weight:500;-webkit-font-smoothing:antialiased}}'
+        +'</style><img class="xz-ico" alt="" src="'+ICON_URL+'"><span class="xz-txt">新中轴办公</span>';
+    }
+    return true;
+  }
+  var applied=false;
+  var retry=0;
+  function apply(){
+    if(paintCapsule()){applied=true;return}
+    if(!applied&&retry++<80)setTimeout(apply,150);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',apply);
+  else apply();
+  window.addEventListener('load',apply);
+  setTimeout(apply,1200);
+  setTimeout(apply,3000);
+  try{
+    var mo=new MutationObserver(function(){
+      var m=document.querySelector('.mulepage-brand-mark');
+      if(!applied||!m||!m.shadowRoot||!m.shadowRoot.querySelector('.xz-ico'))apply();
+    });
+    mo.observe(document.documentElement,{childList:true,subtree:true});
+  }catch(e){}
+})();
+/* V1.11-CAPSULE-END */
 </script>
 </body>
 </html>

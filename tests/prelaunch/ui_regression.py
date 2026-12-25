@@ -69,6 +69,23 @@ def attach(page, label):
     page.on("console", on_console)
 
 
+def accept_app_dialog(page, label="app-dialog", timeout=3500):
+    """V1.11 应用内确认/提示弹层：记录为等价原生 confirm/alert 并点确定。"""
+    try:
+        page.wait_for_selector("#mDialog.on", state="visible", timeout=timeout)
+    except Exception:
+        return False
+    dlg = page.locator("#mDialog.on")
+    title = dlg.locator("#dlgTitle").inner_text()
+    body = dlg.locator(".dlg-body").inner_text() if dlg.locator(".dlg-body").count() else ""
+    btns = dlg.locator(".box-ft button")
+    kind = "alert" if btns.count() == 1 else "confirm"
+    DIALOGS.append({"page": label, "type": kind, "message": (title + " " + body).strip()[:300]})
+    btns.last.click()
+    page.wait_for_function("() => !document.getElementById('mDialog').classList.contains('on')", timeout=6000)
+    return True
+
+
 def wait_app(page, role_text):
     page.wait_for_selector("#hd", state="visible", timeout=30000)
     page.wait_for_function("(roleText) => { const el = document.getElementById('who'); return el && el.textContent.includes(roleText); }", arg=role_text, timeout=30000)
@@ -361,6 +378,7 @@ def main():
                         print("conflict test error:", e)
                     finally:
                         page.keyboard.press("Escape")
+                        accept_app_dialog(page, "dirty-close")
                         page.wait_for_timeout(300)
                         api(BASE, "/api/task/lock/force", {"task_id": 1}, token=boss_token)
                     record("UI-31", "编辑权丢失时保存被拒、草稿保留且可查看最新内容", conflict_visible and draft_kept and latest_ok, f"visible={conflict_visible} draft={draft_kept} latest={latest_ok}", "high")
@@ -540,6 +558,7 @@ def main():
                         before = len(DIALOGS)
                         if row_ui.count() == 1:
                             row_ui.locator("button", has_text="删除").click()
+                            accept_app_dialog(page, "boss-delete")
                             page.wait_for_function("(id) => !DATA.tasks.some(t => t.id === id)", arg=CREATED_ID, timeout=20000)
                             page.wait_for_timeout(300)
                             deleted_ui = page.evaluate("(id) => !DATA.tasks.some(t => t.id===id)", CREATED_ID)
@@ -690,6 +709,7 @@ def main():
                 ap.locator("#t_collab .chip", has_text="李四").locator("input").check()
                 ap.locator("#t_save").click()
                 ap.wait_for_function("() => (DATA.approvals||[]).some(a => a.kind==='publish' && a.title.indexOf('_待审批')>-1)", timeout=15000)
+                accept_app_dialog(ap, "publish-pending")
                 a_submit = ap.evaluate("() => DATA.tasks.every(t => t.title.indexOf('_待审批') === -1)")
                 a_draft = ap.locator("#app .task", has_text="⏳").count() >= 1 and "审核中" in ap.locator("#app").inner_text()
                 # 2) 只涉本人 → 直接发布
@@ -864,6 +884,7 @@ def main():
                 shows_all = ("全任务 0/2" in fold_txt) and ("他人节点乙" in hint_txt) and has_btn
                 dlg_n0 = len(DIALOGS)
                 tblock.locator(".node", has_text="自有节点甲").locator("input[type=checkbox]").check()
+                accept_app_dialog(p38, "force-close")
                 p38.wait_for_selector(f'#app .task.completing[data-task="{t38}"]', state="attached", timeout=3000)
                 saw_completing = True
                 p38.wait_for_selector(f'#app .arch-body .task[data-task="{t38}"]', state="attached", timeout=10000)
@@ -1054,6 +1075,7 @@ def main():
                 p42.locator("#t_collab .chip", has_text="李四").locator("input").check()
                 p42.locator("#t_save").click()
                 p42.wait_for_function("(tag) => (DATA.approvals||[]).some(a => a.kind==='publish' && a.title.indexOf(tag)>-1)", arg=TAG + "_我的申请闭环", timeout=15000)
+                accept_app_dialog(p42, "publish-pending")
                 has_prog_btn = p42.locator("#app button", has_text="查看进度").count() >= 1
                 has_appr_entry = p42.locator("#btnAppr").is_visible() and "我的申请" in p42.locator("#btnAppr").inner_text()
                 bt42 = api_login(BASE, "负责人", "boss-code")
@@ -1108,6 +1130,7 @@ def main():
                 if fb43.get_attribute("aria-expanded") != "true":
                     fb43.click(); p43.wait_for_timeout(200)
                 card43.locator("[data-force-close]").first.click()
+                accept_app_dialog(p43, "force-close-43")
                 p43.wait_for_selector(f'#app .arch-body .task[data-task="{t43}"]', state="attached", timeout=10000)
                 p43.evaluate("(tid) => openDetail(tid)", t43)
                 p43.wait_for_selector("#mDetail.on", state="visible", timeout=10000)
@@ -1340,15 +1363,20 @@ def main():
                 wait_app(mp6, "负责人视图")
                 close_setup_if_open(mp6, "负责人-m6")
                 mp6.locator(".pw-card", has=mp6.locator(".pw-pname", has_text="张三")).first.locator(".pw-bodybtn").tap()
-                mp6.wait_for_selector("#peopleFocusPanel .restbtn", state="visible", timeout=10000)
-                cardB6 = mp6.locator(f'#peopleFocusPanel .task[data-task="{tM6}"]').first
+                mp6.wait_for_selector("#mMember.on", state="visible", timeout=10000)
+                mp6.wait_for_selector("#mMember .restbtn", state="visible", timeout=10000)
+                cardB6 = mp6.locator(f'#mMember .task[data-task="{tM6}"]').first
                 restBtn6 = cardB6.locator(".restbtn").first
                 restBtn6.wait_for(state="visible", timeout=10000)
                 cb6 = cardB6.bounding_box(); rb6 = restBtn6.bounding_box()
                 btn_in_card = bool(cb6 and rb6 and rb6["x"] >= cb6["x"] - 1 and rb6["x"] + rb6["width"] <= cb6["x"] + cb6["width"] + 1)
                 shot(mp6, "mob06-boss-card.png")
                 restBtn6.tap()
-                mp6.wait_for_selector(f'#app .arch-body .task[data-task="{tM6}"]', state="attached", timeout=10000)
+                accept_app_dialog(mp6, "mob6-force-close")
+                mp6.locator("#mMember .close").tap()
+                mp6.wait_for_function("() => !document.getElementById('mMember').classList.contains('on')", timeout=10000)
+                mp6.locator("#bottomnav .bn[data-v='board']").tap()
+                mp6.wait_for_selector(f'#app .task[data-task="{tM6}"]', state="attached", timeout=10000)
                 ovf_boss = mp6.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
                 mctx6.close()
 
@@ -1448,9 +1476,11 @@ def main():
                 two_cols = mp7.evaluate("() => { const c = document.querySelectorAll('#app .pw-card'); if (c.length < 2) return false; return Math.abs(c[0].getBoundingClientRect().top - c[1].getBoundingClientRect().top) < 2; }")
                 w_id = mp7.evaluate("() => DATA.members.find(m => m.name === '王五').id")
                 mp7.locator(f'.pw-card[data-people-card="{w_id}"] .pw-bodybtn').tap()
-                mp7.wait_for_function("(id) => document.getElementById('peopleFocusPanel') && document.getElementById('peopleFocusPanel').getAttribute('data-focus-mid') === String(id)", arg=w_id, timeout=10000)
-                panel_visible = mp7.locator("#peopleFocusPanel").is_visible()
-                mp7.locator("#peopleFocusPanel").screenshot(path=str(ART / "mob07-wall-panel.png"))
+                mp7.wait_for_function("(id) => { const m=document.getElementById('mMember'); return m && m.classList.contains('on') && m.getAttribute('data-focus-mid') === String(id); }", arg=w_id, timeout=10000)
+                panel_visible = mp7.locator("#mMember").is_visible()
+                mp7.locator("#mMember").screenshot(path=str(ART / "mob07-wall-panel.png"))
+                mp7.locator("#mMember .close").tap()
+                mp7.wait_for_function("() => !document.getElementById('mMember').classList.contains('on')", timeout=10000)
                 # ↑置顶触屏可点
                 mp7.evaluate("() => window.scrollTo(0, 0)")
                 mp7.wait_for_timeout(200)
@@ -1583,6 +1613,147 @@ def main():
             except Exception as e:  # noqa: BLE001
                 import traceback; traceback.print_exc()
                 record("UI-48", "视图切换动效", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
+
+            # MOB-08~13：V1.11 手机几何与交互门禁（360/390 两档、真触屏、no-preference 动效）
+            try:
+                for mw in (390, 360):
+                    vctx = browser.new_context(viewport={"width": mw, "height": 844}, is_mobile=True, has_touch=True,
+                                               locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
+                    vp = vctx.new_page(); attach(vp, f"v111-{mw}")
+                    vp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                    vp.wait_for_selector("#login", state="visible", timeout=30000)
+                    login_ui(vp, "负责人", "boss-code")
+                    wait_app(vp, "负责人视图")
+                    close_setup_if_open(vp, f"负责人-v111-{mw}")
+                    vp.wait_for_timeout(350)
+
+                    # MOB-08：首屏主入口（＋发起）不滚动就在屏内且无横向溢出
+                    entry = vp.evaluate("""() => {
+                      const b=document.getElementById('btnTask'), r=b.getBoundingClientRect();
+                      return {left:+r.left.toFixed(1),right:+r.right.toFixed(1),w:+r.width.toFixed(1),h:+r.height.toFixed(1),
+                              vis:b.getClientRects().length>0,ovf:document.documentElement.scrollWidth>window.innerWidth+1,
+                              hdH:+document.getElementById('hd').getBoundingClientRect().height.toFixed(1)};
+                    }""")
+                    record(f"MOB-08-{mw}", f"{mw}px 首屏「＋发起」主入口完整在屏内、不靠横向滚动",
+                           entry["vis"] and entry["left"] >= 0 and entry["right"] <= mw + 1 and not entry["ovf"],
+                           f"entry={entry}", "high")
+
+                    # MOB-09：管理页任务卡按钮竖排、文字单行、标题列 ≥200px
+                    vp.locator("#bottomnav .bn[data-v='admin']").tap()
+                    vp.wait_for_selector("#app .atask[data-task]", timeout=10000)
+                    vp.wait_for_timeout(250)
+                    card = vp.evaluate("""() => {
+                      const c=document.querySelector('#app .atask[data-task]'), main=c.querySelector('.a-main'), title=c.querySelector('.a-title');
+                      const bs=[...c.querySelectorAll('.a-ops button')].map(b=>{const r=b.getBoundingClientRect();return {x:+r.x.toFixed(1),y:+r.y.toFixed(1),w:+r.width.toFixed(1),h:+r.height.toFixed(1),th:+b.scrollHeight.toFixed(1)}});
+                      const sec=document.querySelector('#app .sec'), sr=sec.getBoundingClientRect();
+                      return {mainW:+main.getBoundingClientRect().width.toFixed(1),titleH:+title.getBoundingClientRect().height.toFixed(1),btns:bs,secH:+sr.height.toFixed(1),ovf:document.documentElement.scrollWidth>window.innerWidth+1};
+                    }""")
+                    bs = card["btns"]
+                    stacked = (len(bs) == 3 and bs[1]["y"] > bs[0]["y"] + bs[0]["h"] - 1
+                               and bs[2]["y"] > bs[1]["y"] + bs[1]["h"] - 1
+                               and max(abs(b["x"] - bs[0]["x"]) for b in bs) < 2)
+                    single_line = all(b["h"] < 46 and b["h"] <= 44 for b in bs) and all(b["th"] <= 44 for b in bs)
+                    record(f"MOB-09-{mw}", f"{mw}px 管理任务卡三按钮竖排、按钮内文字单行、标题列 ≥200px",
+                           stacked and single_line and card["mainW"] >= 200 and card["titleH"] <= 60 and not card["ovf"],
+                           f"card={card} stacked={stacked}", "high")
+
+                    # MOB-10：点击热区 ≥40×40 与可见输入控件字号 ≥16px
+                    vp.locator("#app .atask[data-task] .a-ops button").nth(1).tap()
+                    vp.wait_for_selector("#mTask.on", timeout=10000)
+                    vp.wait_for_timeout(250)
+                    hot = vp.evaluate("""() => {
+                      const sel='#hd .hdr-more,#hd .hdr-chip,#hd .hdr-cta,#app .a-ops button,#app .pinbtn,#app .foldbtn,#app .pw-pin,#app .pw-seg button,#mTask .close,#mTask .box-ft button,#bottomnav .bn';
+                      const bad=[...document.querySelectorAll(sel)].filter(e=>e.getClientRects().length).map(e=>{const r=e.getBoundingClientRect();return {t:e.innerText.trim().slice(0,12),w:+r.width.toFixed(1),h:+r.height.toFixed(1)}}).filter(x=>x.w<40||x.h<40);
+                      const small=[...document.querySelectorAll('#mTask input:not([type=hidden]):not([type=checkbox]):not([type=radio]),#mTask select,#mTask textarea,#q,.fsel')].filter(e=>e.getClientRects().length>0).map(e=>({id:e.id||e.className,fs:+parseFloat(getComputedStyle(e).fontSize).toFixed(1)})).filter(x=>x.fs<16);
+                      return {bad,small,bodyOverflow:getComputedStyle(document.body).overflow};
+                    }""")
+                    record(f"MOB-10-{mw}", f"{mw}px 可点控件热区 ≥40×40、输入控件字号 ≥16px、弹窗锁背景滚动",
+                           not hot["bad"] and not hot["small"] and hot["bodyOverflow"] == "hidden",
+                           f"hot={hot}", "high")
+                    # 遮罩点击关闭非脏表单
+                    vp.mouse.click(4, 4)
+                    vp.wait_for_function("() => !document.getElementById('mTask').classList.contains('on')", timeout=8000)
+
+                    # MOB-11：详情弹窗滚到底勾选节点，scrollTop 保持且焦点不飞到「关闭」
+                    vp.locator("#bottomnav .bn[data-v='board']").tap()
+                    vp.wait_for_timeout(300)
+                    vp.locator("#app .task .tt.clkrow").first.tap()
+                    vp.wait_for_selector("#mDetail.on", timeout=10000)
+                    vp.wait_for_timeout(300)
+                    before = vp.evaluate("""() => {
+                      const bd=document.querySelector('#mDetail .box-bd');
+                      bd.scrollTop=Math.max(0,bd.scrollHeight-bd.clientHeight-40);
+                      const cb=[...bd.querySelectorAll('input[type=checkbox]:not([disabled])')].pop();
+                      if(cb)cb.dataset.gate='1';
+                      return {st:bd.scrollTop,has:!!cb,node:cb?cb.getAttribute('data-node'):null};
+                    }""")
+                    if before["has"]:
+                        vp.evaluate("() => { const c=document.querySelector('#mDetail input[data-gate]'); if(c){ c.focus({preventScroll:true}); c.click(); } }")
+                        vp.wait_for_timeout(1200)
+                    after = vp.evaluate("""() => {
+                      const bd=document.querySelector('#mDetail .box-bd');
+                      const a=document.activeElement;
+                      return {st:bd?bd.scrollTop:null, focusNode:a&&a.dataset?a.dataset.node:null, closeFocus:!!(a&&a.classList&&a.classList.contains('close')), bodyOverflow:getComputedStyle(document.body).overflow};
+                    }""")
+                    record(f"MOB-11-{mw}", f"{mw}px 详情弹窗底部勾选节点后滚动位置与焦点保持、背景滚动锁定",
+                           before["has"] and abs(after["st"] - before["st"]) <= 4 and str(after["focusNode"]) == str(before["node"]) and not after["closeFocus"] and after["bodyOverflow"] == "hidden",
+                           f"before={before} after={after}", "high")
+                    # 遮罩点击关闭详情（非脏表单）
+                    vp.mouse.click(4, 4)
+                    vp.wait_for_function("() => !document.getElementById('mDetail').classList.contains('on')", timeout=8000)
+
+                    # MOB-12：Toast 与底部导航零重叠；滚到底最后一张卡完整露在导航上方
+                    vp.evaluate("() => window.toast && toast('几何断言')")
+                    vp.wait_for_timeout(150)
+                    geo = vp.evaluate("""() => {
+                      const q=s=>{const e=document.querySelector(s);if(!e)return null;const r=e.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height}};
+                      const nav=q('#bottomnav'), toast=q('#toasts .toast:not(.out)');
+                      const inter=nav&&toast?Math.max(0,Math.min(nav.r,toast.r)-Math.max(nav.l,toast.l))*Math.max(0,Math.min(nav.b,toast.b)-Math.max(nav.t,toast.t)):0;
+                      window.scrollTo(0,document.body.scrollHeight);
+                      const cards=[...document.querySelectorAll('#app .task,#app .card,#app .atask')];
+                      const last=cards.length?cards[cards.length-1].getBoundingClientRect().bottom:0;
+                      return {nav,toast,inter:+inter.toFixed(1),lastBottom:+last.toFixed(1),navTop:nav?+nav.t.toFixed(1):null};
+                    }""")
+                    record(f"MOB-12-{mw}", f"{mw}px Toast 与底部导航无重叠、列表底部卡片完整露在导航上方",
+                           geo["inter"] == 0 and geo["navTop"] is not None and geo["lastBottom"] <= geo["navTop"] + 1,
+                           f"geo={geo}", "high")
+
+                    # MOB-13：切视图无父子双层位移动画；reduce 下完全无动画
+                    vp.locator("#bottomnav .bn[data-v='people']").tap()
+                    vp.wait_for_timeout(300)
+                    anim = vp.evaluate("""() => {
+                      const app=getComputedStyle(document.getElementById('app'));
+                      const kids=[...document.querySelectorAll('#app .pw-card,#app .grid .card,#app .atask,#app .task')];
+                      return {name:app.animationName,dur:app.animationDuration,kidAnims:[...new Set(kids.map(k=>getComputedStyle(k).animationName))]};
+                    }""")
+                    vp.locator("#bottomnav .bn[data-v='board']").tap()
+                    anim2 = vp.evaluate("""() => {
+                      const app=getComputedStyle(document.getElementById('app'));
+                      const kids=[...document.querySelectorAll('#app .card,#app .task')];
+                      return {name:app.animationName,dur:app.animationDuration,kidAnims:[...new Set(kids.map(k=>getComputedStyle(k).animationName))]};
+                    }""")
+                    no_double = (anim["name"] == "viewIn" and float(anim["dur"].replace("s", "")) <= 0.21
+                                 and all(x == "none" for x in anim["kidAnims"])
+                                 and anim2["name"] == "viewIn" and all(x == "none" for x in anim2["kidAnims"]))
+                    rctx13 = browser.new_context(viewport={"width": mw, "height": 844}, is_mobile=True, has_touch=True,
+                                                 locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                    rp13 = rctx13.new_page(); attach(rp13, f"v111-reduce-{mw}")
+                    rp13.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                    rp13.wait_for_selector("#login", state="visible", timeout=30000)
+                    login_ui(rp13, "负责人", "boss-code")
+                    wait_app(rp13, "负责人视图")
+                    close_setup_if_open(rp13, f"负责人-r13-{mw}")
+                    rp13.locator("#bottomnav .bn[data-v='board']").tap()
+                    reduce_anim = rp13.evaluate("""() => ({app:getComputedStyle(document.getElementById('app')).animationName,
+                        kids:[...new Set([...document.querySelectorAll('#app .card,#app .task')].map(k=>getComputedStyle(k).animationName))]})""")
+                    rctx13.close()
+                    record(f"MOB-13-{mw}", f"{mw}px 切视图只留一层轻量淡入、无子元素叠加位移动画，reduce 下完全无动画",
+                           no_double and reduce_anim["app"] == "none" and all(x == "none" for x in reduce_anim["kids"]),
+                           f"anim={anim} anim2={anim2} reduce={reduce_anim}", "medium")
+                    vctx.close()
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("MOB-GATE", "V1.11 手机几何与交互门禁", False, f"{type(e).__name__}: {str(e)[:500]}", "high")
 
             browser.close()
     finally:
