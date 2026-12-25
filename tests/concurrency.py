@@ -3,8 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 # 硬编码口令已于 2026-12-23 移除；运行旧测试前设置这些环境变量（或改用 tests/prelaunch 的 env 约定）。
 CODE = {
-    '董理': os.environ.get('WB_QA_BOSS_CODE', ''),
-    '唐丽': os.environ.get('WB_QA_TANG_CODE', ''),
+    '负责人': os.environ.get('WB_QA_BOSS_CODE', ''),
+    '成员乙': os.environ.get('WB_QA_TANG_CODE', ''),
     '王婕': os.environ.get('WB_QA_WANG_CODE', ''),
     '刘忠光': os.environ.get('WB_QA_LIU_CODE', ''),
     '李嘉颖': os.environ.get('WB_QA_LIJ_CODE', ''),
@@ -26,11 +26,11 @@ def login(n,c):
 R=[]
 def t(name,ok,d=''): R.append((name,'PASS' if ok else 'FAIL',str(d)[:80]))
 
-boss=login('董理',CODE['董理']); d=J('/api/bootstrap',boss); ID={m['name']:m['id'] for m in d['members']}
-tang=login('唐丽',CODE['唐丽']); liu=login('刘忠光',CODE['刘忠光']); lij=login('李嘉颖',CODE['李嘉颖'])
+boss=login('负责人',CODE['负责人']); d=J('/api/bootstrap',boss); ID={m['name']:m['id'] for m in d['members']}
+tang=login('成员乙',CODE['成员乙']); liu=login('刘忠光',CODE['刘忠光']); lij=login('李嘉颖',CODE['李嘉颖'])
 # create task with 3 nodes for 3 members
-s,b=call('/api/task/add',{'title':'CONC并发测试ZZZ','owners':[ID['董理']],'collaborators':[ID['唐丽']],
-  'nodes':[{'name':'节点-唐丽','member_id':ID['唐丽']},{'name':'节点-刘忠光','member_id':ID['刘忠光']},{'name':'节点-李嘉颖','member_id':ID['李嘉颖']}]},boss)
+s,b=call('/api/task/add',{'title':'CONC并发测试ZZZ','owners':[ID['负责人']],'collaborators':[ID['成员乙']],
+  'nodes':[{'name':'节点-成员乙','member_id':ID['成员乙']},{'name':'节点-刘忠光','member_id':ID['刘忠光']},{'name':'节点-李嘉颖','member_id':ID['李嘉颖']}]},boss)
 TID=json.loads(b)['task_id'] if s==200 else None
 t('建并发任务',bool(TID),TID)
 T=[x for x in J('/api/bootstrap',boss)['tasks'] if x['id']==TID][0]
@@ -43,7 +43,7 @@ def adv(tok,st): return call('/api/task/status',{'id':TID,'status':st},tok)
 # fire concurrently
 with ThreadPoolExecutor(max_workers=8) as ex:
     futs=[]
-    for nm,tok in [('唐丽',tang),('刘忠光',liu),('李嘉颖',lij)]:
+    for nm,tok in [('成员乙',tang),('刘忠光',liu),('李嘉颖',lij)]:
         futs.append(ex.submit(toggle,tok,ID[nm]))
         futs.append(ex.submit(comment,tok,nm))
     futs.append(ex.submit(adv,tang,'doing'))
@@ -64,7 +64,7 @@ acts=J('/api/activity?task_id=%d'%TID,boss)
 t('活动日志记录到多人', len(set(a.get('actor') for a in acts))>=3, f"actors={len(set(a.get('actor') for a in acts))}")
 
 # concurrent creates: 10 tasks at once
-def mk(i): return call('/api/task/add',{'title':f'CONC批量{i}ZZZ','owners':[ID['董理']],'collaborators':[],'nodes':[]},boss)
+def mk(i): return call('/api/task/add',{'title':f'CONC批量{i}ZZZ','owners':[ID['负责人']],'collaborators':[],'nodes':[]},boss)
 with ThreadPoolExecutor(max_workers=10) as ex:
     ids=[json.loads(ex.submit(mk,i).result()[1]).get('task_id') for i in range(10)]
 uniq=set(x for x in ids if x)

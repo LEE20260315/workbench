@@ -33,7 +33,7 @@ function resetDb() {
   db = {
     settings: [{ key: 'app_secret', value: 'local-test-secret-955de40d69baa29c' }],
     members: [
-      member(1, '董理', 'boss', 'boss-code', 'boss@test.local'),
+      member(1, '负责人', 'boss', 'boss-code', 'boss@test.local'),
       member(2, '张三', 'member', 'zhangsan-code', 'zhangsan@test.local'),
       member(3, '李四', 'member', 'lisi-code', 'lisi@example.com'),
       member(4, '王五', 'member', 'wangwu-code', 'wangwu@test.local'),
@@ -63,7 +63,7 @@ function resetDb() {
       { id: 2, task_id: 2, member_id: 3, author: '李四', body: '评论二', created_at: '2026-12-01T00:02:00.000Z' },
     ],
     wflog: [1, 2, 3, 4].map((taskId, i) => ({
-      id: i + 1, task_id: taskId, member_id: 1, actor: '董理', action: '种子动态' + taskId,
+      id: i + 1, task_id: taskId, member_id: 1, actor: '负责人', action: '种子动态' + taskId,
       created_at: new Date(Date.UTC(2026, 11, 1, 0, 10, i)).toISOString(),
     })),
     reminders: [],
@@ -332,7 +332,7 @@ async function main() {
     await test('SRV-02', '登录成功/失败、多用户 bootstrap 任务隔离与成员邮箱脱敏', async () => {
       const bad = await login('张三', 'wrong-code');
       eq(bad.r.status, 401, '错误口令');
-      const boss = await token('董理', 'boss-code');
+      const boss = await token('负责人', 'boss-code');
       const zhang = await token('张三', 'zhangsan-code');
       const li = await token('李四', 'lisi-code');
       ctx.boss = boss; ctx.zhang = zhang; ctx.li = li;
@@ -442,7 +442,7 @@ async function main() {
       const p0 = await api('GET', '/api/pending', { token: ctx.boss });
       eq(p0.status, 200, '负责人待发送');
       eq(p0.data.today, TODAY, '今天日期（北京时间）');
-      // 张三(id 2)因今天截止节点入列；董理(id 1)因任务二有李四的新未读评论入列；李四(@example.com)被排除
+      // 张三(id 2)因今天截止节点入列；负责人(id 1)因任务二有李四的新未读评论入列；李四(@example.com)被排除
       eq(p0.data.items.map(i => i.member_id), [1, 2], '待发送含节点临期与未读沟通成员、排除 lisi@example.com');
       const bossIt = p0.data.items.find(i => i.member_id === 1);
       ok(bossIt.entries.some(e => e.type === 'comment' && e.count >= 1), '负责人条目含未读沟通提醒项');
@@ -667,7 +667,7 @@ async function main() {
         const conflict = await api('POST', '/api/task/lock', { token: wang, body: { task_id: 1 } });
         eq(conflict.status, 423, '另一位负责人抢锁被拒');
         eq(conflict.data.code, 'LOCKED', '冲突 code');
-        eq(conflict.data.lock.holder_name, '董理', '冲突提示当前编辑人');
+        eq(conflict.data.lock.holder_name, '负责人', '冲突提示当前编辑人');
         const hb = await api('POST', '/api/task/lock/heartbeat', { token: ctx.boss, body: { task_id: 1, token: a.data.token } });
         eq(hb.status, 200, '心跳成功');
         ok(hb.data.expires_at >= a.data.expires_at, '心跳不缩短过期时间');
@@ -1140,7 +1140,7 @@ async function main() {
       // 用一个全新成员验证基线：首次 bootstrap 之前就有 1 小时前已处理的审批记录，首次打开不应点亮历史红点
       const nm = await api('POST', '/api/member/add', { token: ctx.boss, body: { name: '审批红点新成员', code: 'nmx12345' } });
       const newId = nm.data.id;
-      db.settings.push({ key: 'approval:HIST_NEW_1', value: JSON.stringify({ id: 'HIST_NEW_1', kind: 'publish', title: '上线前旧申请', requester_id: newId, requester_name: '审批红点新成员', status: 'approved', created_at: new Date(Date.now() - 7200_000).toISOString(), resolved_at: new Date(Date.now() - 3600_000).toISOString(), resolved_by: '董理' }) });
+      db.settings.push({ key: 'approval:HIST_NEW_1', value: JSON.stringify({ id: 'HIST_NEW_1', kind: 'publish', title: '上线前旧申请', requester_id: newId, requester_name: '审批红点新成员', status: 'approved', created_at: new Date(Date.now() - 7200_000).toISOString(), resolved_at: new Date(Date.now() - 3600_000).toISOString(), resolved_by: '负责人' }) });
       const ntok = (await api('POST', '/api/login', { body: { name: '审批红点新成员', code: 'nmx12345' } })).data.token;
       const b0 = await api('GET', '/api/bootstrap', { token: ntok });
       eq(b0.data.appr_result_unread, 0, '首次启用无历史红点轰炸（基线落库）');

@@ -63,7 +63,7 @@ async function main() {
   process.stdout.write(JSON.stringify({
     ready: true, base, appPort, mockPort,
     users: {
-      boss: ['董理', 'boss-code'],
+      boss: ['负责人', 'boss-code'],
       zhang: ['张三', 'zhangsan-code'],
       li: ['李四', 'lisi-code'],
       wang: ['王五', 'wangwu-code'],

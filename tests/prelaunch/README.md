@@ -36,7 +36,7 @@ python tests/prelaunch/mail_check.py
 ```powershell
 $env:WB_QA_BOSS_CODE = '<负责人口令>'
 $env:WB_QA_MEMBER_A_CODE = '<李嘉颖口令>'
-$env:WB_QA_MEMBER_B_CODE = '<唐丽口令>'
+$env:WB_QA_MEMBER_B_CODE = '<成员乙口令>'
 $env:WB_QA_MEMBER_C_CODE = '<刘忠光口令>'
 ```
 

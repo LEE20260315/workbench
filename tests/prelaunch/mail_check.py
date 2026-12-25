@@ -103,7 +103,7 @@ class FakeApi:
                 if self.path == "/api/login":
                     if api.login_fail:
                         return self._send(401, {"error": "bad login"})
-                    return self._send(200, {"token": "test-token", "user": {"id": 99, "name": "董理", "role": "boss"}})
+                    return self._send(200, {"token": "test-token", "user": {"id": 99, "name": "负责人", "role": "boss"}})
                 if self.path == "/api/confirm":
                     if not self._auth_ok():
                         return self._send(401, {"error": "unauthorized"})
@@ -137,7 +137,7 @@ class SenderEnv:
         self.td = tempfile.TemporaryDirectory(prefix="wb-sender-test-")
         self.dir = Path(self.td.name)
         shutil.copy2(SRC, self.dir / "send_daily.py")
-        self.cfg = {"site": self.api.url, "boss_name": "董理", "boss_code": "test-code"}
+        self.cfg = {"site": self.api.url, "boss_name": "负责人", "boss_code": "test-code"}
         if smtp_config:
             self.cfg.update({"smtp_host": "fake.smtp", "smtp_port": 465, "smtp_user": "bot@test.local", "smtp_pass": "secret"})
         if extra:
@@ -231,7 +231,7 @@ def main():
     try:
         # 1. 合法 dry-run：只走 HTTP，不使用 SMTP、不写状态，即使配置没有 SMTP 字段也能跑。
         with SenderEnv(api, smtp_config=False) as env:
-            api.calls.clear(); api.items = [item(1, "董理", "a@test.local"), item(2, "唐丽", "b@test.local")]
+            api.calls.clear(); api.items = [item(1, "负责人", "a@test.local"), item(2, "成员乙", "b@test.local")]
             r = env.run(["--dry-run"])
             posts = [c for c in api.calls if c[0] == "POST"]
             ok = (r["code"] == 0 and "管线正常" in r["out"] and "[dry-run]" in r["out"]
@@ -255,8 +255,8 @@ def main():
                 details.append(f"{label}: exit={r['code']}, calls={len(api.calls)}, smtp={len(r['instances'])}")
             record("MAIL-03", "缺少/拼错/多个参数均直接退出码 2，不会误入正式发送", ok_all, "; ".join(details), "high")
 
-        # 3. 正常发送 + 确认；默认 summary_mode=issues（无异常不发汇总回执，减少董理收到的邮件噪音）。
-        api.calls.clear(); api.items = [item(1, "董理", "boss@test.local"), item(2, "唐丽", "tang@test.local")]
+        # 3. 正常发送 + 确认；默认 summary_mode=issues（无异常不发汇总回执，减少负责人收到的邮件噪音）。
+        api.calls.clear(); api.items = [item(1, "负责人", "boss@test.local"), item(2, "成员乙", "tang@test.local")]
         api.confirmed.clear(); api.confirm_fail = 0; api.confirm_ok_false = False
         with SenderEnv(api, extra={"owner_email": "owner@test.local"}) as env:
             r = env.run(["--send"])
@@ -409,11 +409,11 @@ def main():
             with SenderEnv(apiM) as env:
                 mod = env.load_module()
                 html = mod.render_html("张三", TODAY, [
-                    {"type": "comment", "cat": "后勤", "task": "水电核算", "count": 2, "author": "董理", "tag": "2 条未读沟通"},
+                    {"type": "comment", "cat": "后勤", "task": "水电核算", "count": 2, "author": "负责人", "tag": "2 条未读沟通"},
                     {"type": "approval", "cat": "审批", "task": "发布申请待审批", "kind": "publish", "count": 1, "titles": ["年会采购"], "tag": "已超24小时", "overdue": True},
                     {"type": "approval", "cat": "审批", "task": "完结申请待审批", "kind": "complete", "count": 3, "titles": ["绿化养护"], "tag": "已超24小时", "overdue": True},
                 ], "https://workbench.test")
-            ok = ("2 条新沟通意见" in html and "最新：董理" in html
+            ok = ("2 条新沟通意见" in html and "最新：负责人" in html
                   and "[审批] 发布申请待审批" in html and "[审批] 完结申请待审批" in html
                   and "年会采购" in html and "绿化养护" in html
                   and "当天不重复发送" in html and "勾选完成后，次日不再提醒" not in html)

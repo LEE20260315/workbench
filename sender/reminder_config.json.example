@@ -1,11 +1,11 @@
 {
   "site": "https://8u2e7d4y.qwenwork.host",
-  "boss_name": "董理",
+  "boss_name": "负责人",
   "boss_code": "在这里填负责人的当前登录口令",
   "smtp_host": "smtp.qq.com",
   "smtp_port": 465,
   "smtp_user": "你的QQ邮箱@qq.com",
   "smtp_pass": "QQ邮箱的SMTP授权码(不是登录密码)",
-  "owner_email": "董理的QQ邮箱@qq.com",
+  "owner_email": "负责人的QQ邮箱@qq.com",
   "summary_mode": "issues"
 }

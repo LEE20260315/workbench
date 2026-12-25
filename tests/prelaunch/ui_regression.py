@@ -227,7 +227,7 @@ def main():
                 shot(page, "ui_local_login.png")
 
                 # 错误口令：停留在登录页并显示错误
-                login_ui(page, "董理", "wrong-code", enter=False)
+                login_ui(page, "负责人", "wrong-code", enter=False)
                 try:
                     page.wait_for_function("() => { const e=document.getElementById('l_err'); return e && e.textContent.trim().length>0; }", timeout=10000)
                 except Exception:
@@ -247,7 +247,7 @@ def main():
                     shot(page, "ui_local_login_enter_failed.png")
                 if entered:
                     record("UI-03", "口令框按 Enter 可提交登录（旧 LOGIN-01）", True, "已进入负责人视图", "high")
-                    close_setup_if_open(page, "董理")
+                    close_setup_if_open(page, "负责人")
                     page.wait_for_timeout(300)
                     record("UI-04", "负责人视图与发起入口可见", page.locator("#btnTask").is_visible() and (page.locator("#rnAdmin").is_visible() or page.locator("#tabAdmin").is_visible()), f"tasks={page.evaluate('() => DATA.tasks.length')}", "high")
 
@@ -308,7 +308,7 @@ def main():
                     page.wait_for_function("() => !document.getElementById('mDetail').classList.contains('on')", timeout=10000)
                     record("UI-27", "负责人可在任务详情点击调整优先级并持久化", cur_pri == "高" and low_ok and high_ok, f"initial={cur_pri} low={low_ok} high={high_ok}", "high")
 
-                    boss_token = api_login(BASE, "董理", "boss-code")
+                    boss_token = api_login(BASE, "负责人", "boss-code")
                     st_up, _up = api(BASE, "/api/member/update", {"member_id": 4, "role": "boss"}, token=boss_token)
                     wang_token = api_login(BASE, "王五", "wangwu-code") if st_up == 200 else None
                     try:
@@ -371,7 +371,7 @@ def main():
                     page.locator("#t_title").fill(TITLE)
                     page.locator("#t_cat").select_option(label="其他")
                     page.locator("#t_pri").select_option(label="高")
-                    page.locator("#t_owner").select_option(label="董理")
+                    page.locator("#t_owner").select_option(label="负责人")
                     chip = page.locator("#t_collab label.chip", has_text="张三")
                     chip.locator("input[type=checkbox]").check()
                     page.locator("#mTask button", has_text="加一个节点").click()
@@ -405,7 +405,7 @@ def main():
                         collab_names = page.evaluate("(ids) => ids.map(id => (DATA.members.find(m => m.id === id) || {}).name || '')", task.get("collaborators", []))
                         member_id = page.evaluate("() => (DATA.members.find(m => m.name === '张三') || {}).id")
                         node = (task.get("nodes") or [{}])[0]
-                        ok_fields = "张三" in collab_names and "董理" in names and "张三" not in names and task.get("ttype") == "collab" and node.get("member_id") == member_id and len(task.get("links") or []) == 1 and bool(task.get("description"))
+                        ok_fields = "张三" in collab_names and "负责人" in names and "张三" not in names and task.get("ttype") == "collab" and node.get("member_id") == member_id and len(task.get("links") or []) == 1 and bool(task.get("description"))
                         record("UI-06", "新任务包含协作人、节点、链接和说明", ok_fields, f"id={CREATED_ID} owners={names} collaborators={collab_names} ttype={task.get('ttype')} node_member={node.get('member_id')} links={len(task.get('links') or [])}", "high")
 
                         # 搜索 + XSS 字面显示
@@ -527,9 +527,9 @@ def main():
                         # 退出成员，负责人重新登录，经管理视图删除
                         page.locator("#hd button", has_text="退出").click()
                         page.wait_for_selector("#login", state="visible", timeout=10000)
-                        login_ui(page, "董理", "boss-code")
+                        login_ui(page, "负责人", "boss-code")
                         wait_app(page, "负责人视图")
-                        close_setup_if_open(page, "董理-二次")
+                        close_setup_if_open(page, "负责人-二次")
                         page.wait_for_timeout(250)
                         page.locator("#q").fill(TAG)
                         page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)
@@ -543,7 +543,7 @@ def main():
                             page.wait_for_function("(id) => !DATA.tasks.some(t => t.id === id)", arg=CREATED_ID, timeout=20000)
                             page.wait_for_timeout(300)
                             deleted_ui = page.evaluate("(id) => !DATA.tasks.some(t => t.id===id)", CREATED_ID)
-                            token = api_login(BASE, "董理", "boss-code")
+                            token = api_login(BASE, "负责人", "boss-code")
                             st, boot = api(BASE, "/api/bootstrap", token=token)
                             api_gone = st == 200 and not any(t.get("id") == CREATED_ID for t in boot.get("tasks", []))
                             asked = any("确定删除该任务" in d["message"] for d in DIALOGS[before:])
@@ -568,7 +568,7 @@ def main():
                 # 兜底清理临时任务（本地 mock 栈内）
                 if CREATED_ID:
                     try:
-                        token = api_login(BASE, "董理", "boss-code")
+                        token = api_login(BASE, "负责人", "boss-code")
                         if token:
                             api(BASE, "/api/task/delete", {"id": CREATED_ID}, token=token)
                     except Exception as e:  # noqa: BLE001
@@ -625,7 +625,7 @@ def main():
             # 已完成归档 / 逾期显示 / 划线范围：负责人经 API 建一个仅涉张三的逾期 solo 任务，勾完节点自动完结
             try:
                 past = (datetime.now(timezone(timedelta(hours=8))).date() - timedelta(days=3)).isoformat()
-                bt = api_login(BASE, "董理", "boss-code")
+                bt = api_login(BASE, "负责人", "boss-code")
                 st_a, add_a = api(BASE, "/api/task/add", {"title": TAG + "_归档验证", "owners": [2], "due_date": past, "nodes": [{"name": "归档节点", "member_id": 2, "due_date": past}]}, token=bt)
                 arch_id = add_a.get("task_id") if isinstance(add_a, dict) else None
                 st_bt, boot_t = api(BASE, "/api/bootstrap", token=bt)
@@ -702,9 +702,9 @@ def main():
                 ap.locator("#hd button", has_text="退出").click()
                 ap.wait_for_selector("#login", state="visible", timeout=10000)
                 # 3) 负责人：待审批徽标 → 审批面板 → 批准 → 真实落库
-                login_ui(ap, "董理", "boss-code")
+                login_ui(ap, "负责人", "boss-code")
                 wait_app(ap, "负责人视图")
-                close_setup_if_open(ap, "董理-appr")
+                close_setup_if_open(ap, "负责人-appr")
                 ap.wait_for_timeout(300)
                 badge = ap.locator("#btnAppr").inner_text()
                 a_badge = "待审批" in badge and "（1）" in badge
@@ -721,7 +721,7 @@ def main():
             record("UI-33", "成员发起仅涉本人任务直接发布", a_direct, f"direct={a_direct} {err_appr}", "high")
             record("UI-34", "负责人待审批徽标可见并经审批面板批准后任务真实发布", a_badge and a_approved, f"badge={a_badge} approved={a_approved} {err_appr}", "high")
             try:
-                bt = api_login(BASE, "董理", "boss-code")
+                bt = api_login(BASE, "负责人", "boss-code")
                 if bt:
                     st_b, boot_b = api(BASE, "/api/bootstrap", token=bt)
                     if st_b == 200:
@@ -733,7 +733,7 @@ def main():
 
             # 管理视图归档口径：已完成默认隐藏、可切换显示（含完成时间）
             try:
-                bt3 = api_login(BASE, "董理", "boss-code")
+                bt3 = api_login(BASE, "负责人", "boss-code")
                 st_m3, boot_m3 = api(BASE, "/api/bootstrap", token=bt3)
                 bid = None
                 for m in boot_m3.get("members", []):
@@ -750,9 +750,9 @@ def main():
                 adp = adctx.new_page(); attach(adp, "admin-archive")
                 adp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 adp.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(adp, "董理", "boss-code")
+                login_ui(adp, "负责人", "boss-code")
                 wait_app(adp, "负责人视图")
-                close_setup_if_open(adp, "董理-admin")
+                close_setup_if_open(adp, "负责人-admin")
                 adp.wait_for_timeout(300)
                 click_view(adp, "admin")
                 adp.wait_for_selector("#btnAdminDone", timeout=10000)
@@ -779,7 +779,7 @@ def main():
 
             # 重开审批 UI：成员取消已完成任务的节点 → 提示需负责人审批 → 负责人面板见「重开申请」并批准 → 任务退回进行中
             try:
-                bt2 = api_login(BASE, "董理", "boss-code")
+                bt2 = api_login(BASE, "负责人", "boss-code")
                 st_m2, boot_m2 = api(BASE, "/api/bootstrap", token=bt2)
                 zid = lid = None
                 for m in boot_m2.get("members", []):
@@ -820,9 +820,9 @@ def main():
                 bp = bctx.new_page(); attach(bp, "reopen-boss")
                 bp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 bp.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(bp, "董理", "boss-code")
+                login_ui(bp, "负责人", "boss-code")
                 wait_app(bp, "负责人视图")
-                close_setup_if_open(bp, "董理-reopen")
+                close_setup_if_open(bp, "负责人-reopen")
                 bp.wait_for_timeout(300)
                 bp.locator("#btnAppr").click()
                 bp.wait_for_selector("#mAppr.on", timeout=10000)
@@ -842,16 +842,16 @@ def main():
 
             # UI-38：人物视图显示全任务进度与剩余节点提示；负责人勾完自有节点后确认直接完结，且播退场动画再归入已展开「已完成」
             try:
-                bt38 = api_login(BASE, "董理", "boss-code")
+                bt38 = api_login(BASE, "负责人", "boss-code")
                 st_a38, add38 = api(BASE, "/api/task/add", {"title": TAG + "_部分归档", "owners": [2], "collaborators": [3], "nodes": [{"name": "自有节点甲", "member_id": 2}, {"name": "他人节点乙", "member_id": 3}]}, token=bt38)
                 t38 = add38.get("task_id") if isinstance(add38, dict) else None
                 ctx38 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
                 p38 = ctx38.new_page(); attach(p38, "partial-arch")
                 p38.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 p38.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(p38, "董理", "boss-code")
+                login_ui(p38, "负责人", "boss-code")
                 wait_app(p38, "负责人视图")
-                close_setup_if_open(p38, "董理-38")
+                close_setup_if_open(p38, "负责人-38")
                 p38.wait_for_function("() => VIEW==='people'", timeout=10000)
                 p38.wait_for_timeout(300)
                 p38.locator(".pw-card", has=p38.locator(".pw-pname", has_text="张三")).first.locator(".pw-bodybtn").click()
@@ -887,16 +887,16 @@ def main():
 
             # UI-39：看板视图全部节点勾完自动归档 → 已完成列自动展开、卡片带 just-done 高亮与 toast（无确认弹窗）
             try:
-                bt39 = api_login(BASE, "董理", "boss-code")
+                bt39 = api_login(BASE, "负责人", "boss-code")
                 st_a39, add39 = api(BASE, "/api/task/add", {"title": TAG + "_看板归档", "owners": [2], "nodes": [{"name": "看板唯一节点", "member_id": 2}]}, token=bt39)
                 t39 = add39.get("task_id") if isinstance(add39, dict) else None
                 ctx39 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
                 p39 = ctx39.new_page(); attach(p39, "board-arch")
                 p39.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 p39.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(p39, "董理", "boss-code")
+                login_ui(p39, "负责人", "boss-code")
                 wait_app(p39, "负责人视图")
-                close_setup_if_open(p39, "董理-39")
+                close_setup_if_open(p39, "负责人-39")
                 click_view(p39, "board")
                 p39.wait_for_selector(f'#app .col-body .task[data-task="{t39}"]', state="attached", timeout=10000)
                 fold39 = p39.locator(f'#app .task[data-task="{t39}"] .foldbtn').first
@@ -925,7 +925,7 @@ def main():
 
             # UI-40：别人发评论 → 原地轮询亮红点（不重建卡片 DOM）+ 顶栏全局入口 → 点击红点定位新评论并标已读
             try:
-                bt40 = api_login(BASE, "董理", "boss-code")
+                bt40 = api_login(BASE, "负责人", "boss-code")
                 lt40 = api_login(BASE, "李四", "lisi-code")
                 st_c40, add40 = api(BASE, "/api/task/add", {"title": TAG + "_红点闭环", "owners": [2], "collaborators": [3], "nodes": [{"name": "红点验证节点", "member_id": 2}]}, token=bt40)
                 t40 = add40.get("task_id") if isinstance(add40, dict) else None
@@ -984,7 +984,7 @@ def main():
 
             # UI-41：顶栏「沟通提醒」面板汇总多条未读、点条目进详情消红点；手机 390px 下有未读时页面无横向溢出
             try:
-                bt41 = api_login(BASE, "董理", "boss-code")
+                bt41 = api_login(BASE, "负责人", "boss-code")
                 lt41 = api_login(BASE, "李四", "lisi-code")
                 tids41 = []
                 for suffix in ("_汇总甲", "_汇总乙"):
@@ -1056,7 +1056,7 @@ def main():
                 p42.wait_for_function("(tag) => (DATA.approvals||[]).some(a => a.kind==='publish' && a.title.indexOf(tag)>-1)", arg=TAG + "_我的申请闭环", timeout=15000)
                 has_prog_btn = p42.locator("#app button", has_text="查看进度").count() >= 1
                 has_appr_entry = p42.locator("#btnAppr").is_visible() and "我的申请" in p42.locator("#btnAppr").inner_text()
-                bt42 = api_login(BASE, "董理", "boss-code")
+                bt42 = api_login(BASE, "负责人", "boss-code")
                 _, rows42 = api(BASE, "/api/approvals", token=bt42)
                 target42 = next(a for a in rows42 if a.get("title") == TAG + "_我的申请闭环" and a.get("status") == "pending")
                 api(BASE, "/api/approval/resolve", {"id": target42["id"], "action": "reject", "note": "预算不足请先压缩报价"}, token=bt42)
@@ -1084,16 +1084,16 @@ def main():
 
             # UI-43：代完结 closed_via 标签（本人勾无标、代勾有标、重勾清标）+ advanceStatus toast 不弹 alert + 重置按钮移到管理视图
             try:
-                bt43 = api_login(BASE, "董理", "boss-code")
+                bt43 = api_login(BASE, "负责人", "boss-code")
                 _, add43 = api(BASE, "/api/task/add", {"title": TAG + "_代完结标签", "owners": [2], "collaborators": [3], "nodes": [{"name": "节点甲本人", "member_id": 2}, {"name": "节点乙代勾", "member_id": 3}]}, token=bt43)
                 t43 = add43.get("task_id")
                 ctx43 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
                 p43 = ctx43.new_page(); attach(p43, "closedvia")
                 p43.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 p43.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(p43, "董理", "boss-code")
+                login_ui(p43, "负责人", "boss-code")
                 wait_app(p43, "负责人视图")
-                close_setup_if_open(p43, "董理-43")
+                close_setup_if_open(p43, "负责人-43")
                 # 张三本人先勾自己的甲节点（成员勾自己节点不触发老板直完结），老板随后对剩余乙节点点「直接完结」
                 ztok43 = api_login(BASE, "张三", "zhangsan-code")
                 _, b43_pre = api(BASE, "/api/bootstrap", token=bt43)
@@ -1167,7 +1167,7 @@ def main():
 
             # UI-44：会话内「新」标签保留 + 发评论不误标旧评论为「新」 + 未读面板「全部标为已读」持久化
             try:
-                bt44 = api_login(BASE, "董理", "boss-code")
+                bt44 = api_login(BASE, "负责人", "boss-code")
                 lt44 = api_login(BASE, "李四", "lisi-code")
                 tids44 = []
                 for s in ("_留存甲", "_留存乙"):
@@ -1221,7 +1221,7 @@ def main():
 
             # UI-45：编辑任务新增/改派节点 → 原卡片槽位原地亮「新派 N」→ 点击进详情定位高亮节点并标记已知悉
             try:
-                bt45 = api_login(BASE, "董理", "boss-code")
+                bt45 = api_login(BASE, "负责人", "boss-code")
                 _, add45 = api(BASE, "/api/task/add", {"title": TAG + "_新派通知", "owners": [2], "collaborators": [3], "nodes": [{"name": "原有李四节点", "member_id": 3}]}, token=bt45)
                 t45 = add45.get("task_id")
                 ctx45 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
@@ -1263,7 +1263,7 @@ def main():
 
             # MOB-05：390px 真触屏模拟——同一张卡同时压测「未读沟通红点 + 新派胶囊 + 剩余提示」+ 详情弹窗触屏发评论
             try:
-                btM5 = api_login(BASE, "董理", "boss-code")
+                btM5 = api_login(BASE, "负责人", "boss-code")
                 ltM5 = api_login(BASE, "李四", "lisi-code")
                 _, addM5 = api(BASE, "/api/task/add", {"title": TAG + "_手机综合卡", "owners": [2], "collaborators": [3], "nodes": [{"name": "李四未勾的尾部节点名称较长", "member_id": 3}]}, token=btM5)
                 tM5 = addM5.get("task_id")
@@ -1324,7 +1324,7 @@ def main():
 
             # MOB-06：负责人 390px 卡片「直接完结」按钮在卡内可点 + 360px 窄屏手机无横向溢出
             try:
-                btM6 = api_login(BASE, "董理", "boss-code")
+                btM6 = api_login(BASE, "负责人", "boss-code")
                 _, addM6 = api(BASE, "/api/task/add", {"title": TAG + "_负责人手机卡", "owners": [2], "collaborators": [3], "nodes": [{"name": "甲节点", "member_id": 2}, {"name": "乙节点待他人", "member_id": 3}]}, token=btM6)
                 tM6 = addM6.get("task_id")
                 zt6 = api_login(BASE, "张三", "zhangsan-code")
@@ -1336,9 +1336,9 @@ def main():
                 mp6 = mctx6.new_page(); attach(mp6, "mob6")
                 mp6.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 mp6.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(mp6, "董理", "boss-code")
+                login_ui(mp6, "负责人", "boss-code")
                 wait_app(mp6, "负责人视图")
-                close_setup_if_open(mp6, "董理-m6")
+                close_setup_if_open(mp6, "负责人-m6")
                 mp6.locator(".pw-card", has=mp6.locator(".pw-pname", has_text="张三")).first.locator(".pw-bodybtn").tap()
                 mp6.wait_for_selector("#peopleFocusPanel .restbtn", state="visible", timeout=10000)
                 cardB6 = mp6.locator(f'#peopleFocusPanel .task[data-task="{tM6}"]').first
@@ -1374,9 +1374,9 @@ def main():
                 p46 = ctx46.new_page(); attach(p46, "pw-wall")
                 p46.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 p46.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(p46, "董理", "boss-code")
+                login_ui(p46, "负责人", "boss-code")
                 wait_app(p46, "负责人视图")
-                close_setup_if_open(p46, "董理-46")
+                close_setup_if_open(p46, "负责人-46")
                 p46.evaluate("() => { try { ['wb_people_layout','wb_people_sort','wb_people_order','wb_people_focus'].forEach(k=>localStorage.removeItem(k)); } catch(e){} }")
                 p46.evaluate("() => { PEOPLE_MODE='wall'; PEOPLE_SORT_MODE='manual'; PEOPLE_ORDER=[]; render(); }")
                 p46.wait_for_selector("#app .pw-card", state="attached", timeout=10000)
@@ -1439,9 +1439,9 @@ def main():
                 mp7 = mctx7.new_page(); attach(mp7, "mob-wall")
                 mp7.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 mp7.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(mp7, "董理", "boss-code")
+                login_ui(mp7, "负责人", "boss-code")
                 wait_app(mp7, "负责人视图")
-                close_setup_if_open(mp7, "董理-m7")
+                close_setup_if_open(mp7, "负责人-m7")
                 mp7.evaluate("() => { PEOPLE_MODE='wall'; render(); }")
                 mp7.wait_for_selector("#app .pw-card", state="attached", timeout=10000)
                 ovf_wall = mp7.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
@@ -1473,14 +1473,14 @@ def main():
 
             # UI-47：卡墙重排 FLIP 动效（拖拽落位/置顶有真实位移过渡；减少动态偏好下跳过动画）
             try:
-                bt47 = api_login(BASE, "董理", "boss-code")
+                bt47 = api_login(BASE, "负责人", "boss-code")
                 ctx47 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
                 p47 = ctx47.new_page(); attach(p47, "pw-flip")
                 p47.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 p47.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(p47, "董理", "boss-code")
+                login_ui(p47, "负责人", "boss-code")
                 wait_app(p47, "负责人视图")
-                close_setup_if_open(p47, "董理-47")
+                close_setup_if_open(p47, "负责人-47")
                 p47.evaluate("() => { PEOPLE_MODE='wall'; PEOPLE_SORT_MODE='manual'; PEOPLE_ORDER=[]; render(); }")
                 p47.wait_for_selector("#app .pw-card", state="attached", timeout=10000)
                 ids47 = p47.evaluate("() => [...document.querySelectorAll('#app .pw-card')].map(c => +c.getAttribute('data-people-card'))")
@@ -1501,9 +1501,9 @@ def main():
                 rp = rctx.new_page(); attach(rp, "pw-noflip")
                 rp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 rp.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(rp, "董理", "boss-code")
+                login_ui(rp, "负责人", "boss-code")
                 wait_app(rp, "负责人视图")
-                close_setup_if_open(rp, "董理-r47")
+                close_setup_if_open(rp, "负责人-r47")
                 rp.evaluate("() => { PEOPLE_MODE='wall'; PEOPLE_SORT_MODE='manual'; render(); }")
                 rp.locator("button", has_text="按风险排").first.click()
                 rp.wait_for_timeout(120)
@@ -1522,9 +1522,9 @@ def main():
                 p48 = ctx48.new_page(); attach(p48, "view-anim")
                 p48.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 p48.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(p48, "董理", "boss-code")
+                login_ui(p48, "负责人", "boss-code")
                 wait_app(p48, "负责人视图")
-                close_setup_if_open(p48, "董理-48")
+                close_setup_if_open(p48, "负责人-48")
                 # 1440 宽屏下顶部 .segmented 隐藏，实际可见的是左侧栏 .railnav 切换条
                 ind_state = p48.evaluate("""() => { const i=document.querySelector('#railnav > .seg-ind'); if(!i) return null;
                     const a=document.querySelector('#railnav .rn.on').getBoundingClientRect(), r=i.getBoundingClientRect();
@@ -1545,9 +1545,9 @@ def main():
                 mp8 = mctx8.new_page(); attach(mp8, "view-anim-m")
                 mp8.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 mp8.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(mp8, "董理", "boss-code")
+                login_ui(mp8, "负责人", "boss-code")
                 wait_app(mp8, "负责人视图")
-                close_setup_if_open(mp8, "董理-m8")
+                close_setup_if_open(mp8, "负责人-m8")
                 mp8.wait_for_timeout(300)
                 mp8.locator("#bottomnav .bn", has_text="看板").tap()
                 mp8.wait_for_timeout(500)
@@ -1562,9 +1562,9 @@ def main():
                 rp8 = rctx8.new_page(); attach(rp8, "view-anim-r")
                 rp8.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
                 rp8.wait_for_selector("#login", state="visible", timeout=30000)
-                login_ui(rp8, "董理", "boss-code")
+                login_ui(rp8, "负责人", "boss-code")
                 wait_app(rp8, "负责人视图")
-                close_setup_if_open(rp8, "董理-r8")
+                close_setup_if_open(rp8, "负责人-r8")
                 click_view(rp8, "board")
                 rp8.wait_for_timeout(200)
                 reduce_ok = rp8.evaluate("""() => { const i=document.querySelector('#railnav > .seg-ind'); const a=document.getElementById('app');

@@ -38,9 +38,9 @@ DIALOGS = []
 CREATED_ID = None
 
 ACCOUNTS = {
-    "boss": account("董理", "WB_QA_BOSS"),
+    "boss": account("负责人", "WB_QA_BOSS"),
     "boss2": account("刘忠光", "WB_QA_MEMBER_C"),
-    "member": account("唐丽", "WB_QA_MEMBER_B"),
+    "member": account("成员乙", "WB_QA_MEMBER_B"),
     "mobile": account("李嘉颖", "WB_QA_MEMBER_A"),
 }
 
@@ -159,8 +159,8 @@ def main():
             if still_login:
                 page.locator("#login button.pri").click(force=True)
             wait_app(page, "负责人视图")
-            boss_setup_auto = close_setup_if_open(page, "董理")
-            note(f"董理登录后自动设置弹层：{boss_setup_auto}")
+            boss_setup_auto = close_setup_if_open(page, "负责人")
+            note(f"负责人登录后自动设置弹层：{boss_setup_auto}")
             page.wait_for_timeout(300)
             shot(page, "boss-people-desktop.png", full=True)
             boss_total = page.evaluate("() => DATA.tasks.length")
@@ -182,7 +182,7 @@ def main():
             # 设置弹层可打开并且有当前信息（绝不保存）
             page.locator("#hd button", has_text="设置").click()
             page.wait_for_selector("#mSetup.on", timeout=10000)
-            record("E2E-04", "设置", "设置弹层显示当前姓名", page.locator("#s_name").input_value() == "董理", f"s_name={page.locator('#s_name').input_value()}", "medium")
+            record("E2E-04", "设置", "设置弹层显示当前姓名", page.locator("#s_name").input_value() == "负责人", f"s_name={page.locator('#s_name').input_value()}", "medium")
             page.locator("#mSetup button", has_text="稍后再说").click()
             page.wait_for_timeout(200)
 
@@ -192,13 +192,13 @@ def main():
             page.locator("#t_title").fill(TITLE)
             page.locator("#t_cat").select_option(label="其他")
             page.locator("#t_pri").select_option(label="高")
-            page.locator("#t_owner").select_option(label="董理")
-            chip = page.locator("#t_collab label.chip", has_text="唐丽")
+            page.locator("#t_owner").select_option(label="负责人")
+            chip = page.locator("#t_collab label.chip", has_text="成员乙")
             chip.locator("input[type=checkbox]").check()
             page.locator("#mTask button", has_text="加一个节点").click()
             row = page.locator("#tNodes .nrow").first
             row.locator(".nname").fill("QA节点_" + RUN)
-            row.locator(".nmem").select_option(label="唐丽")
+            row.locator(".nmem").select_option(label="成员乙")
             row.locator(".ndue").fill((date.today() + timedelta(days=2)).isoformat())
             page.locator("#mTask button", has_text="加一个链接").click()
             lrow = page.locator("#tLinks .lrow").first
@@ -228,9 +228,9 @@ def main():
             CREATED_ID = tid(page, TITLE)
             task = page.evaluate("(id) => DATA.tasks.find(t => t.id === id)", CREATED_ID)
             names = page.evaluate("(ids) => ids.map(id => (DATA.members.find(m => m.id === id) || {}).name || '')", task.get("owners", []))
-            member_expected = page.evaluate("() => (DATA.members.find(m => m.name === '唐丽') || {}).id")
+            member_expected = page.evaluate("() => (DATA.members.find(m => m.name === '成员乙') || {}).id")
             node = (task.get("nodes") or [{}])[0]
-            record("E2E-06", "任务 CRUD", "新任务包含协作人、节点、链接和说明", "唐丽" in names and task.get("ttype") == "collab" and node.get("member_id") == member_expected and len(task.get("links") or []) == 1 and bool(task.get("description")), f"task_id={CREATED_ID} owners={names} ttype={task.get('ttype')} node_member={node.get('member_id')} links={len(task.get('links') or [])}", "high")
+            record("E2E-06", "任务 CRUD", "新任务包含协作人、节点、链接和说明", "成员乙" in names and task.get("ttype") == "collab" and node.get("member_id") == member_expected and len(task.get("links") or []) == 1 and bool(task.get("description")), f"task_id={CREATED_ID} owners={names} ttype={task.get('ttype')} node_member={node.get('member_id')} links={len(task.get('links') or [])}", "high")
 
             # 筛选与搜索
             page.locator("#fCat").select_option(label="其他")
@@ -307,14 +307,14 @@ def main():
             token_cleared = page.evaluate("() => localStorage.getItem('wb_token') === null")
             record("LOGIN-02", "认证", "退出登录清除本地令牌并回到登录页", token_cleared and page.locator("#login").is_visible(), f"token_cleared={token_cleared}", "high")
 
-            # 唐丽（协作人）登录
+            # 成员乙（协作人）登录
             _, member_before = http_api("/api/bootstrap", token=api_login(*ACCOUNTS["member"]))
             m_total = len(member_before.get("tasks", []))
-            note(f"UI baseline member 唐丽 tasks={m_total}")
+            note(f"UI baseline member 成员乙 tasks={m_total}")
             login_ui(page, *ACCOUNTS["member"])
             wait_app(page, "个人视图")
-            mem_setup_auto = close_setup_if_open(page, "唐丽")
-            note(f"唐丽登录后自动设置弹层：{mem_setup_auto}")
+            mem_setup_auto = close_setup_if_open(page, "成员乙")
+            note(f"成员乙登录后自动设置弹层：{mem_setup_auto}")
             page.wait_for_timeout(300)
             inherited = page.locator("#q").input_value()
             qcount_text = page.locator("#qcount").inner_text()
@@ -368,7 +368,7 @@ def main():
             page.wait_for_selector("#login", state="visible", timeout=10000)
             login_ui(page, *ACCOUNTS["boss"])
             wait_app(page, "负责人视图")
-            close_setup_if_open(page, "董理-二次")
+            close_setup_if_open(page, "负责人-二次")
             page.wait_for_timeout(250)
             page.locator("#q").fill(TAG)
             page.wait_for_function("() => document.getElementById('qcount').textContent.startsWith('显示 1 / 共')", timeout=10000)

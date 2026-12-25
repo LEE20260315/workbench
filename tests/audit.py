@@ -3,8 +3,8 @@ from playwright.sync_api import sync_playwright
 import os
 # 硬编码口令已于 2026-12-23 移除；运行旧测试前设置这些环境变量（或改用 tests/prelaunch 的 env 约定）。
 CODE = {
-    '董理': os.environ.get('WB_QA_BOSS_CODE', ''),
-    '唐丽': os.environ.get('WB_QA_TANG_CODE', ''),
+    '负责人': os.environ.get('WB_QA_BOSS_CODE', ''),
+    '成员乙': os.environ.get('WB_QA_TANG_CODE', ''),
     '王婕': os.environ.get('WB_QA_WANG_CODE', ''),
     '刘忠光': os.environ.get('WB_QA_LIU_CODE', ''),
     '李嘉颖': os.environ.get('WB_QA_LIJ_CODE', ''),
@@ -34,8 +34,8 @@ def login(name,code):
     return (json.loads(b)['token'] if s==200 else None)
 
 # ===== 1. AUTH =====
-chk('认证','错误口令被拒(401)', login('董理','WRONG') is None)
-boss=login('董理',CODE['董理']); chk('认证','负责人登录成功', bool(boss))
+chk('认证','错误口令被拒(401)', login('负责人','WRONG') is None)
+boss=login('负责人',CODE['负责人']); chk('认证','负责人登录成功', bool(boss))
 lij=login('李嘉颖',CODE['李嘉颖']); chk('认证','成员登录成功', bool(lij))
 s,_=call('/api/bootstrap',None,None); chk('认证','未登录访问bootstrap被拒(401)', s==401, s)
 if boss:
@@ -90,7 +90,7 @@ if lij:
         s,_=call('/api/node/toggle',{'id':foreign,'done':True},lij); chk('越权','成员改他人节点被拒(403)', s==403, s)
 
 # ===== 5. INJECTION / XSS =====
-s,_=call('/api/login',{'name':'董理&active=eq.false','code':'x'}); chk('注入','PostgREST过滤注入无效', s in(401,400), s)
+s,_=call('/api/login',{'name':'负责人&active=eq.false','code':'x'}); chk('注入','PostgREST过滤注入无效', s in(401,400), s)
 if boss:
     s,b=call('/api/task/add',{'title':'<script>alert(1)</script>','owners':[1],'collaborators':[],'nodes':[]},boss)
     xid=json.loads(b).get('task_id') if s==200 else None

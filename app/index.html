@@ -434,11 +434,11 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 <body>
 <div id="login"><div class="lbox">
   <div class="llogo"><svg class="logo-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.3"/><path d="M8.5 13.2l2.3 2.3 4.7-4.9"/></svg></div><h2>行政后勤工作台</h2><p>请输入姓名和口令登录</p>
-  <label>姓名<input type="text" id="l_name" placeholder="如：董理" autocomplete="username" autofocus></label>
+  <label>姓名<input type="text" id="l_name" placeholder="如：负责人" autocomplete="username" autofocus></label>
   <label>口令<input type="password" id="l_code" placeholder="你的口令" autocomplete="current-password"></label>
   <div style="margin-top:18px"><button class="pri" id="l_btn" style="width:100%;padding:11px" onclick="doLogin()">登 录</button></div>
   <div class="err" id="l_err" role="alert" aria-live="polite"></div>
-  <div class="hint" style="text-align:center">人人可发起工作：只涉自己直接发布，涉及他人协作由负责人董理审核批准；负责人可看全员</div>
+  <div class="hint" style="text-align:center">人人可发起工作：只涉自己直接发布，涉及他人协作由负责人负责人审核批准；负责人可看全员</div>
 </div></div>
 
 <header style="display:none" id="hd">
@@ -536,7 +536,7 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
   <label style="margin-top:16px">附件 / 链接（可选 · 粘贴文档 / 报价 / 照片的网络链接）</label>
   <div id="tLinks"></div>
   <button class="mini ghost" onclick="addLink()">＋ 加一个链接</button>
-  <div class="hint" id="t_apprhint" style="display:none">ℹ️ 只涉及你本人的工作保存后立即发布；主办人、协作参与人或节点指派了其他同事时，将提交负责人董理审核，批准后才发布。</div>
+  <div class="hint" id="t_apprhint" style="display:none">ℹ️ 只涉及你本人的工作保存后立即发布；主办人、协作参与人或节点指派了其他同事时，将提交负责人负责人审核，批准后才发布。</div>
   <div class="err" id="t_msg" role="alert" aria-live="polite" style="text-align:left"></div>
   <div class="conflict" id="t_conflict" hidden>
     <div id="t_conflict_msg" role="status" aria-live="polite"></div>
@@ -947,7 +947,7 @@ function exportCSV(){const rows=(DATA.tasks||[]).filter(matchQ).filter(matchF);
     lines.push([t.id,t.title,t.category||'',t.priority||'',stMap[t.status]||t.status,owners,t.start_date||'',t.due_date||'',t.nodes.length,dn,(t.nodes.length?Math.round(dn/t.nodes.length*100):0),(t.pinned?'是':''),(t.description||''),String(t.created_at||'').slice(0,10)].map(q).join(','));});
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='行政后勤任务_'+(DATA.today||'')+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1500);}
-function advanceStatus(id,status){api('/api/task/status',{method:'POST',body:JSON.stringify({id,status})}).then(d=>{if(d&&d.pending)toast(d.kind==='reopen'?'该任务已完结，重开需负责人审批，已提交「重开」申请，待批准后生效。':'该任务涉及其他协作人，已提交「完结」申请，待负责人董理审核批准后生效。');if(status==='done'&&!(d&&d.pending))return archiveFlow(id);return load(true)}).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message));}
+function advanceStatus(id,status){api('/api/task/status',{method:'POST',body:JSON.stringify({id,status})}).then(d=>{if(d&&d.pending)toast(d.kind==='reopen'?'该任务已完结，重开需负责人审批，已提交「重开」申请，待批准后生效。':'该任务涉及其他协作人，已提交「完结」申请，待负责人负责人审核批准后生效。');if(status==='done'&&!(d&&d.pending))return archiveFlow(id);return load(true)}).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message));}
 let PRIORITY_BUSY=false;
 function setPriority(id,p){if(PRIORITY_BUSY)return;const t=DATA.tasks.find(x=>x.id===id);if(!t||(t.priority||'中')===p)return;PRIORITY_BUSY=true;api('/api/task/priority',{method:'POST',body:JSON.stringify({id,priority:p})}).then(()=>load(true)).then(()=>{if(document.getElementById('mDetail').classList.contains('on'))openDetail(id);}).catch(e=>alert(e.message||'调整失败')).finally(()=>{PRIORITY_BUSY=false});}
 function stopTaskLock(){if(TASK_LOCK_TIMER){clearInterval(TASK_LOCK_TIMER);TASK_LOCK_TIMER=null;}TASK_LOCK=null;TASK_LOCK_EXPIRES_AT=0;TASK_LOCK_HEARTBEATING=false;TASK_LOCK_LAST_HEARTBEAT=0;}
@@ -1152,8 +1152,8 @@ function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();i
   if(isEdit){if(!TASK_LOCK||TASK_LOCK_LOST||TASK_LOCK.task_id!==isEdit){markTaskLockLost(new Error('编辑权已失效'));return}body.id=isEdit;body.node_delete=(t_ndel.value?t_ndel.value.split(','):[]).map(Number).filter(Boolean);body.lock_token=TASK_LOCK.token}
   const payload=JSON.stringify(body);if(TASK_SUBMIT_BODY!==payload){TASK_SUBMIT_BODY=payload;TASK_SUBMIT_KEY=newKey()}
   const key=TASK_SUBMIT_KEY;TASK_SUBMITTING=true;const sb=document.getElementById('t_save');if(sb){sb.disabled=true;sb.textContent='保存中…'}
-  api(isEdit?'/api/task/update':'/api/task/add',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(d=>{clearTaskLock();TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';closeBox('mTask');if(d&&d.pending)alert('该工作涉及其他同事，已提交发布申请，待负责人董理审核批准后自动发布。');load()}).catch(e=>{if(e.code==='LOCK_LOST'||e.code==='LOCKED')markTaskLockLost(e);else t_msg.textContent='失败：'+e.message}).finally(()=>{TASK_SUBMITTING=false;const b=document.getElementById('t_save');if(b){b.disabled=TASK_LOCK_LOST;b.textContent='保存并分派'}})}
-function delTask(id,btn){if(!confirm(ROLE==='boss'?'确定删除该任务及其所有节点？此操作不可撤销。':'确定删除该任务及其所有节点？若任务涉及其他同事，将转为提交删除申请，负责人批准后生效。'))return;if(btn)btn.disabled=true;api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(d=>{if(d&&d.pending)alert('该任务涉及其他协作人，已提交删除申请，待负责人董理审核批准后生效。');return load()}).catch(e=>{if(btn)btn.disabled=false;alert(e.message)})}
+  api(isEdit?'/api/task/update':'/api/task/add',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(d=>{clearTaskLock();TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';closeBox('mTask');if(d&&d.pending)alert('该工作涉及其他同事，已提交发布申请，待负责人负责人审核批准后自动发布。');load()}).catch(e=>{if(e.code==='LOCK_LOST'||e.code==='LOCKED')markTaskLockLost(e);else t_msg.textContent='失败：'+e.message}).finally(()=>{TASK_SUBMITTING=false;const b=document.getElementById('t_save');if(b){b.disabled=TASK_LOCK_LOST;b.textContent='保存并分派'}})}
+function delTask(id,btn){if(!confirm(ROLE==='boss'?'确定删除该任务及其所有节点？此操作不可撤销。':'确定删除该任务及其所有节点？若任务涉及其他同事，将转为提交删除申请，负责人批准后生效。'))return;if(btn)btn.disabled=true;api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(d=>{if(d&&d.pending)alert('该任务涉及其他协作人，已提交删除申请，待负责人负责人审核批准后生效。');return load()}).catch(e=>{if(btn)btn.disabled=false;alert(e.message)})}
 
 let remCache=[];
 function openReminders(){openBox('mRem');remHint.textContent=ROLE==='boss'?'你是负责人：这里按人预览全员每天 08:30 将收到的邮件内容（含临期/逾期节点、未读沟通和超 24 小时待审申请），一人一天一封。':'这里是你本人今天需要跟进的事项（临期/逾期节点与未读沟通），与每天 08:30 发到你邮箱的提醒内容一致。';rlist.innerHTML='<div class="empty">计算中…</div>';remActions.style.display='none';api('/api/reminders/preview').then(d=>{remCache=d.items||[];if(!remCache.length){rlist.innerHTML='<div class="empty">今天没有需要提醒的事项 🎉</div>';return}rlist.innerHTML=remCache.map(i=>`<div class="rmt"><h4>${esc(i.name)} <span class="tag">${i.email?esc(i.email):'未填邮箱'}</span>${i.wechat_notify?'<span class="tag">+微信</span>':''}</h4><pre>${esc(i.content)}</pre></div>`).join('');remActions.style.display=ROLE==='boss'?'flex':'none'}).catch(e=>{rlist.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}

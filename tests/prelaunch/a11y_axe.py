@@ -50,7 +50,7 @@ def scan(page, label):
 
 def main():
     src = urllib.request.urlopen(AXE_URL, timeout=30).read().decode("utf-8")
-    boss_name, boss_code = account("董理", "WB_QA_BOSS")
+    boss_name, boss_code = account("负责人", "WB_QA_BOSS")
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, args=["--no-sandbox"])
         ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")

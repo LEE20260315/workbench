@@ -24,9 +24,9 @@ RUN = datetime.now().strftime("%m%d-%H%M%S")
 TAG = "ZZZ_QA_" + RUN
 
 ACCOUNTS = {
-    "boss": account("董理", "WB_QA_BOSS"),
+    "boss": account("负责人", "WB_QA_BOSS"),
     "a": account("李嘉颖", "WB_QA_MEMBER_A"),
-    "b": account("唐丽", "WB_QA_MEMBER_B"),
+    "b": account("成员乙", "WB_QA_MEMBER_B"),
     "c": account("刘忠光", "WB_QA_MEMBER_C"),
 }
 RESULTS = []

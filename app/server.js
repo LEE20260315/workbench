@@ -1,6 +1,6 @@
 // 行政后勤工作台 - 动态服务端 (Node 22, 仅内置模块)
 // 数据: QW Pages 注入的 Supabase (SUPABASE_URL / SUPABASE_ANON_KEY) 经 PostgREST。
-// 权限: 每人登录(姓名+口令)-> HMAC 令牌; 成员只见自己+协作任务, 负责人(董理)见全部。
+// 权限: 每人登录(姓名+口令)-> HMAC 令牌; 成员只见自己+协作任务, 负责人(负责人)见全部。
 // 流程: 人人可发起/删除/完结; 只涉本人直接生效, 涉他人须负责人审批(settings 存申请, 无新表)。
 // 本服务不含 SMTP 凭据: 只算提醒 + 记录; 发信由外部发送器(任意常开电脑上的脚本)完成。
 const http = require('http');
@@ -250,7 +250,7 @@ async function canSetPriority(v, taskId) {
 
 // ---- 发起/删除/完结 审批 ----
 // 申请记录存 settings（key=approval:<id>，不新增表/列）。kind: publish|delete|complete。
-// 规则：只涉及申请人本人 → 直接生效；涉及其他同事 → 负责人(董理)审批后生效。
+// 规则：只涉及申请人本人 → 直接生效；涉及其他同事 → 负责人(负责人)审批后生效。
 const APPR_PREFIX = 'approval:';
 const APPR_KINDS = ['publish', 'delete', 'complete', 'reopen'];
 const TASK_STATUSES = ['todo', 'doing', 'review', 'done'];

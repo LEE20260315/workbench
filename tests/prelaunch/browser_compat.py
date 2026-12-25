@@ -25,7 +25,7 @@ def record(cid, name, ok, detail=""):
 
 
 def main():
-    boss_name, boss_code = account("董理", "WB_QA_BOSS")
+    boss_name, boss_code = account("负责人", "WB_QA_BOSS")
     out = {"run": datetime.now().isoformat(timespec="seconds"), "browser": "Microsoft Edge (channel=msedge, Chromium)", "results": RESULTS}
     try:
         with sync_playwright() as pw:
