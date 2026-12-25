@@ -1,75 +1,192 @@
-# 行政后勤工作台（workbench-admin）
+<div align="center"><br><br>
 
-面向行政后勤团队的多用户任务/分派/提醒工作台。负责人分派工作到成员与节点，成员登录只看自己，每日自动邮件催办。
+<img src="docs/assets/banner-xicheng.png" alt="行政後勤工作台" width="720"/>
 
-- 线上地址：https://8u2e7d4y.qwenwork.host/
-- 形态：QW Pages 动态应用（Node 服务端 + 页面绑定的 Supabase 数据库）
-- 账号模型：负责人「董理」看全员/可分派；普通成员只看自己 + 被拉入的协作任务
-- 流程模型（V1.1 起）：人人可发起/删除/完结；只涉本人直接生效，涉及他人须负责人审批（申请记录存 `settings`，key=`approval:<id>`，无新表/列）
-- 节点驱动状态（V1.2 起）：任务节点的勾选/取消自动驱动任务状态——节点全勾完，仅涉本人直接完结，涉他人自动提交完结申请（审批通过才 `done`）；完结审核中的任务不再进入逾期提醒
-- 完结与重开治理（V1.3 起）：
-  - 批准完结时复核全部节点；节点未全部完成则申请置为「已失效」并返回 409（`NODES_NOT_DONE`），任务不会被误归档
-  - 重开已完结任务须负责人审批：负责人（boss）或任务主办人可直接重开，协作人/成员重开须提交「重开申请」（`reopen`），批准后才把节点与任务退回；驳回则保持已完成
-  - 负责人直接置为已完成（状态/编辑/勾选完结）时，该任务待审的完结申请自动关闭为已批准；`tasks.completed_at` 记录完成时间，退回时清空
-  - 待审完结申请超过 24 小时未处理，进入负责人提醒（页面/邮件）「N 项完结申请待审批」；普通成员不收
-  - 登出/改口令吊销的令牌持久化到 `settings`（`token_revoke:<digest>`），服务重启后仍生效
-- 展示（V1.2 起）：已完成任务在人员视图默认归档折叠到「已完成」分组（可展开），看板已完成列默认收起；完成后不再显示逾期；划线只划节点名，不划人名；优先级改为文字徽标（高/中/低优先级）
-- 管理视图（V1.3 起）：默认隐藏已完成任务，可点「显示已完成（n）」切换；任务显示完成时间，详情卡显示「完成时间」
+<br><br>
 
-## 目录结构
+# 行政後勤工作台
+
+<sub>A D M I N &nbsp;·&nbsp; L O G I S T I C S &nbsp;·&nbsp; W O R K B E N C H</sub>
+
+<br>
+
+<sub>― 分派有據，節點可驗，催辦不擾 ―</sub>
+<sub>節點驅動 · 審批閉環 · 每日郵件提醒</sub>
+
+<br>
+
+![](https://img.shields.io/badge/version-V1.5-141414?style=flat-square)
+![](https://img.shields.io/badge/node-%3E%3D20-141414?style=flat-square)
+![](https://img.shields.io/badge/python-3.x-141414?style=flat-square)
+![](https://img.shields.io/badge/stack-Node%20%2B%20Supabase-141414?style=flat-square)
+![](https://img.shields.io/badge/regression-28%20%2B%2045%20%2B%2014-141414?style=flat-square)
+
+<br>
+
+<sub>[序](#序) &nbsp;·&nbsp; [覽](#覽) &nbsp;·&nbsp; [適用](#適用) &nbsp;·&nbsp; [器](#器) &nbsp;·&nbsp; [法](#法) &nbsp;·&nbsp; [沿革](#沿革) &nbsp;·&nbsp; [問](#問)</sub>
+
+<br><br>
+
+<img src="docs/assets/seal-xicheng.svg" alt="西城閒人" width="56"/>
+
+<br></div>
+
+---
+
+## 序 <a id="序"></a>
+
+凡治行政後勤者，事不患多，患其不知誰為之、至何時、是否已畢。
+
+本倉收一套**多用戶任務／分派／提醒工作台**：負責人分派工作至成員與節點，成員登錄只見自己與協作之事；節點逐項勾選，狀態隨之而進；涉他人之發起、刪除、完結、重開，皆歸負責人審批；每日晨時以郵件催辦，未勾者不厭其煩，已畢者不復相擾。
+
+全器不假框架：**一頁 HTML 為面，一 Node 服務為樞（僅內置模組），Supabase（PostgREST）為簿**，另有純標準庫 Python 發信器一枚，可置於任一常開之機。
+
+<sub>※ 線上實例：<a href="https://8u2e7d4y.qwenwork.host/">8u2e7d4y.qwenwork.host</a>；此倉為源碼與版本歸檔，頁面左上角版本角標（現為 `V1.5 (2026-12-25)`）可驗是否載入最新，配合 Ctrl+F5。</sub>
+
+<br>
+
+## 覽 <a id="覽"></a>
+
+<sub>※ 下列特點皆見於 V1.5 現行版本。</sub>
+
+| 號 | 特點 | 要目 |
+|---|---|---|
+| 〇一 | **角色與所見** | 負責人「董理」可觀全員、分派與審批；普通成員只見本人主辦、協作及掛名節點之事。口令以 `scrypt` 加鹽哈希，令牌用 HMAC，登出／改口令之吊銷持久化於 `settings`，重啟不失效 |
+| 〇二 | **節點驅動狀態** | 任務拆為節點；全部節點勾畢，僅涉本人即直接完結，涉他人則自動轉完結申請；取消勾選自動退回。已完結者不再計逾期，歸入「已完成」分組 |
+| 〇三 | **審批閉環** | 人人可發起／刪除／完結；只涉本人直接生效，涉及他人須負責人審批，申請存於 `settings`（`approval:<id>`），無新表新列。批准完結時複核全部節點，未勾畢則返回 409 `NODES_NOT_DONE`，杜絕誤歸檔 |
+| 〇四 | **重開與時限** | 已完結任務之重開須經負責人審批（負責人與主辦人可直開）；`tasks.completed_at` 記完成時刻、退回時清空；待審完結申請逾 24 小時未處理，僅提醒負責人 |
+| 〇五 | **歸檔感知** | 卡片同時示「節點 x/y · 全任務 a/b」，並列出其餘未勾節點之歸屬人；負責人可確認後直接完結（`POST /api/task/forceClose`）。歸檔前播退場動效、歸檔後自動展開「已完成」並短暫高亮；尊重系統減弱動態效果 |
+| 〇六 | **溝通未讀** | 評論掛於事項級；他人新評論亮「未讀 N」徽標與頂欄全局「溝通提醒」入口，點擊直達並定位新評論。已讀遊標存 `settings`（`cmt_read:<memberId>`），單調不回退、CAS 樂觀鎖防多端競態；45 秒增量輪詢只替換槽位，不重建整頁、不搶焦點 |
+| 〇七 | **日常操作** | 人員／看板／管理三視圖、任務詳情卡、評論、搜尋、篩選、排序、置頂、導出、活動日誌、主辦／協作拆分、優先級文字徽標、編輯軟鎖與衝突草稿，桌面浮層與手機響應式兼備 |
+| 〇八 | **每日催辦** | 服務端只「算提醒＋記待辦」，不持 SMTP 憑據；發信由獨立 `sender/send_daily.py` 為之，按人按日冪等，空清單絕不發空信；自檢郵件與彙總回執皆降噪，不復無端擾人 |
+
+<br>
+
+## 適用 <a id="適用"></a>
+
+| 場景 | 為何相宜 |
+|---|---|
+| **行政後勤、辦公室、活動籌備等小型團隊（約 5–30 人）** | 一人分派、多人協作，節點即驗收標準；無須為其另置重型專案管理系統 |
+| **任務需跨人接力、崗責需留痕者** | 主辦／協作／節點歸屬清晰，活動日誌與 `completed_at` 可回溯 |
+| **涉他人變動須上級把關者** | 發起、刪除、完結、重開四事皆有審批閉環，權限隔離與未讀計數逐項核驗 |
+| **習慣郵件催辦、不常駐即時通訊者** | 每日 08:30 定時按人彙總逾期／當日／次日事項；事已勾畢即不再發 |
+
+<sub>※ **不宜之處**：需企業 SSO、多租戶隔離、高並發強一致寫入、真實附件上傳，或完整工作流引擎（會簽、條件分支、並行網關）者，本器未備。</sub>
+
+<sub>※ **已知取捨**：狀態並發為「後寫覆蓋」，無全庫樂觀鎖（僅已讀遊標用 CAS）；令牌存 `localStorage`，XSS 防護取平台 WAF＋後端連結協議白名單＋前端轉義三層；登入節流與冪等快取為單實例內存；附件為 `http/https` 白名單連結式，非檔案上傳。</sub>
+
+<br>
+
+## 器 <a id="器"></a>
+
+<sub>※ 倉庫根即本目錄；真實配置、發信狀態、上線 QA 證據含私隱與生產元信息，皆為 `.gitignore` 所擯。</sub>
+
+| 號 | 路徑 | 內容 | 入 Git |
+|---|---|---|:---:|
+| 〇一 | `app/index.html` | 單檔前端：登錄、人員／看板／管理三視圖、詳情卡、評論、搜尋、篩選、排序、置頂、導出、活動日誌、角色管理 | 是 |
+| 〇二 | `app/server.js` | Node 服務端（僅內置模組）：HMAC 令牌、權限、PostgREST 讀寫、提醒計算、發信待辦與審批／未讀介面 | 是 |
+| 〇三 | `app/package.json` | 版本單一來源 `version` 與 Node ≥ 20 約束 | 是 |
+| 〇四 | `sender/send_daily.py` | 每日郵件提醒發信器，純標準庫；`--send`／`--dry-run`／`--test-self`／`--help` | 是 |
+| 〇五 | `sender/reminder_config.json.example` | 配置樣例；複製為 `reminder_config.json` 並填 SMTP 授權碼（已忽略） | 是 |
+| 〇六 | `sender/run.bat` · `run-send-daily-*.cmd` · `.vbs` | 人工雙擊與 Windows 任務計劃之無窗啟動器 | 是 |
+| 〇七 | `migrations/` | 冪等 DDL，如 `2026-12-24-tasks-completed-at.sql` | 是 |
+| 〇八 | `tests/prelaunch/` | 本地回歸：服務端 28 項、Chromium E2E 45 項、發信器 14 項、無障礙掃描；`mock_stack.js` 全程內存 mock，不碰線上 | 是 |
+| 〇九 | `tests/*.py` | 歷史線上腳本，僅作歸檔；口令改由環境變量讀取 | 是 |
+| 一〇 | `docs/assets/` | 本頁橫幅與朱印素材 | 是 |
+| — | `sender/reminder_config.json` · `send_state.json` | SMTP 憑據與發信冪等狀態 | 否 |
+| — | `qa/` 下之備份、截圖、發布回執與 `release-v*.md` | 生產元信息與成員資料，只留本機 | 否 |
+
+<br>
+
+## 法 <a id="法"></a>
+
+### 數據與部署
+
+數據表（`schema: tenant_*`，頁面綁定 Supabase）：`members` `tasks` `nodes` `task_members` `comments` `wflog` `reminders` `settings`。平臺注入 `SUPABASE_URL` / `SUPABASE_ANON_KEY`，`PUBLIC_URL` 定站址；新表命名須避開平臺佔用名（`activity` 曾衝突，故用 `wflog`）。
+
+1. 改 `app/` → 於 QW Pages 發佈動態頁（入口 `server.js`）。
+2. 結構變更以 `apply_migration` 行冪等 DDL；平臺禁 `NOTIFY pgrst`，PostgREST 會自動識別新列。
+3. 頁面左上角版本角標與 `app/package.json` 的 `version` 對應，更新後 Ctrl+F5 驗證。
+
+### 郵件提醒
+
+配置文件 `sender/reminder_config.json`（由 `.example` 複製），填 `smtp_user`、`smtp_pass`（QQ 郵箱 SMTP 授權碼）、`owner_email`、`boss_code`；收件人須於「⚙設置」填真實郵箱。命令**必須顯式指定模式**，無參或未知參數只印用法並以退出碼 `2` 結束，絕不發信：
+
+```powershell
+python sender/send_daily.py --send        # 正式發送（當天冪等，已排除已發）
+python sender/send_daily.py --dry-run     # 演練（不發信、不連 SMTP、不寫狀態）
+python sender/send_daily.py --test-self   # 自檢（只發負責人一封，標明測試郵件）
+python sender/send_daily.py --help        # 用法
 ```
-app/        QW Pages 站点源码（动态页）
-  index.html   前端（单文件：登录/人员/看板/管理/详情卡/评论/搜索/筛选/排序/置顶/导出/活动日志/角色管理）
-  server.js    Node 服务端（仅内置模块；HMAC 令牌、权限、PostgREST 读写、提醒计算、发信待办）
-  package.json
-sender/     每日邮件提醒发信器（本地/任意常开电脑运行，纯标准库）
-  send_daily.py
-  reminder_config.json.example   复制为 reminder_config.json 并填写（真实配置含密钥，已 .gitignore）
-  run.bat                        双击即发
-tests/      回归 / 端到端 / 并发 / 角色 测试脚本
-  audit.py workflow.py concurrency.py roletest.py
-```
 
-## 数据库（Supabase，页面绑定，schema: tenant_*）
-表：`members` `tasks` `nodes` `task_members` `comments` `wflog`(活动日志) `reminders` `settings`
-- 口令：`members.code_hash`（scrypt 加盐哈希）；历史明文在用户下次登录时自动迁移并清空 `code`。
-- 说明：新表命名须避开平台占用名（`activity` 曾冲突，故用 `wflog`）。
+<sub>※ 狀態存 `sender/send_state.json`：SMTP 成功後先寫本地狀態，再調 `/api/confirm`；確認失敗下次僅補確認，不重複發信。狀態檔損毀或不可寫時停止，勿刪之以「強行重發」。彙總回執預設 `summary_mode: "issues"`，唯異常時發。</sub>
 
-## 部署 / 更新
-1. 改代码 → 在 QW Pages 发布（动态页，入口 `server.js`）。
-2. 本仓库是版本归档；`app/` 与线上发布源保持同步。
-3. 数据库结构变更用 `apply_migration`（幂等 DDL；平台禁 `NOTIFY pgrst`，但 PostgREST 会自动识别新列）。
+<sub>※ Windows 任務計劃 `QW-AdminWorkbench-DailyReminder` 每日 08:30 以 `--send` 運行（僅當前 Windows 用戶登錄時可跑）；停用：`schtasks /Delete /TN "QW-AdminWorkbench-DailyReminder" /F`。`run.bat` 末尾 `pause`，只供人工雙擊，勿用於無人值守。</sub>
 
-## 邮件提醒（发信链路）
-- 服务端只“算提醒 + 记录”，不含 SMTP 凭据；真实发信由 `sender/send_daily.py` 完成。
-- 配置：复制 `reminder_config.json.example` → `reminder_config.json`，填 `smtp_user`、`smtp_pass`(QQ 邮箱 SMTP 授权码)、`owner_email`、`boss_code`。
-- 命令（必须显式指定模式；无参数或未知参数只打印用法并以退出码 2 结束，不会发信）：
-  - `python send_daily.py --send` 正式发送（当天幂等，服务器 `/api/pending` 已排除已发）
-  - `python send_daily.py --dry-run` 演练（不发送、不连接 SMTP、不写状态）
-  - `python send_daily.py --test-self` 自检（只给负责人发一封，验证 SMTP）
-  - `python send_daily.py --help` 查看用法
-- 发送状态：`sender/send_state.json`（可用配置 `state_file` 改名）。SMTP 成功后先写本地状态，再调 `/api/confirm`；确认失败时下次仅补确认，不会重复发信。状态文件损坏或不可写时默认停止，不要删除它来“强行重发”。
-- 运行日志：正式入口每次运行的完整输出追加到 `sender/send_log.txt`（超 512KB 自动轮转为 `.old`），未列入发送清单的人与原因会打印 `[未列入发送清单]`，便于排查“今天为什么 0 封”。
-- 定时：Windows 任务计划程序，每天 08:30 以 `python sender\send_daily.py --send` 运行（任务 `QW-AdminWorkbench-DailyReminder`，工作目录 `sender/`，已开启“错过计划后尽快启动”，但仅在当前 Windows 用户已登录时可运行）；`sender/run.bat` 供人工双击使用，末尾会 `pause`，不要用于无人值守任务。
-  - 停用：`schtasks /Delete /TN "QW-AdminWorkbench-DailyReminder" /F`
-- 前提：收件人需在「⚙设置」填真实邮箱；未填（占位 @example.com）不会收到。
+### 回歸之門
 
-## 测试
-```
-node tests/prelaunch/server_check.js       # 本地服务端回归 26 项（mock DB，不碰线上）
+```powershell
+node tests/prelaunch/server_check.js
 $env:PYTHONIOENCODING='utf-8'
-python tests/prelaunch/ui_regression.py    # 本地 Chromium E2E 41 项（含 V1.3：管理视图归档切换、重开审批 UI）
-python tests/prelaunch/mail_check.py       # 本地发信器 12 项（假 SMTP，不真实发信）
-python tests/prelaunch/a11y_local.py       # axe 可访问性扫描（需联网取 axe-core）
+python tests/prelaunch/ui_regression.py
+python tests/prelaunch/mail_check.py
+python tests/prelaunch/a11y_local.py     # axe 無障礙掃描（需聯網取 axe-core）
 ```
-说明见 `tests/prelaunch/README.md`。旧的 `tests/audit.py`、`workflow.py`、`concurrency.py`、`roletest.py` 是历史线上脚本，仅作归档；口令已改为从环境变量读取，不要再把口令写进脚本或报告。新脚本的本地用例只在内存 mock 中运行；发布后验收脚本与证据在 `qa/`（本机保留，含生产元信息，已 gitignore）。
 
-## 已知取舍
-- 状态并发为“后写覆盖”，无乐观锁（内部工具够用）。
-- 令牌存 localStorage（XSS 已三层防护：平台 WAF + 后端链接协议白名单 + 前端 esc）。
-- 登录节流为单实例内存近似。
-- 会话吊销已持久化到 `settings`（V1.3）；幂等缓存与登录节流仍为单实例内存，重启/多实例部署会失效。
-- 附件为“链接式”（http/https 白名单），非真实文件上传。
+<sub>※ V1.5 基線：服務端 **28/28**、UI E2E **45/45**（含手機端幾何用例）、發信器 **14/14**、axe **0 違規**。詳見 `tests/prelaunch/README.md`。</sub>
 
-## 版本
-页面左上角标题旁有版本角标（当前 V1.3 (2026-12-24)），用于确认是否加载到最新（配合 Ctrl+F5）。
+<br>
+
+## 沿革 <a id="沿革"></a>
+
+<sub>※ 點到為止；逐版上線記錄、證據與回滾路徑見本機 `qa/`。</sub>
+
+| 版 | 日期 | 迭代要目 |
+|---|---|---|
+| **V1.0** | 2026-12-23 | 版本規範重開，確立單一來源 `APP_VERSION` 與帶日期角標；回歸腳本跟進桌面控件選擇器 |
+| **V1.1** | 2026-12-23 | 人人可發起／刪除／完結：僅涉本人直接生效，涉他人轉負責人審批（`settings` 存申請與審批面板） |
+| **V1.2** | 2026-12-24 | 節點驅動狀態與已完成歸檔顯示：全勾自動完結／轉審批、重開退回；完成後不顯逾期、劃線不劃人名、優先級改文字徽標 |
+| **V1.3** | 2026-12-24 | 完結與重開治理：批准時複核節點防誤歸檔、重開審批、`completed_at`、逾 24h 審批提醒、令牌吊銷持久化、發信日誌 |
+| **V1.4** | 2026-12-25 | 歸檔感知與動效：全任務節點計數與剩餘歸屬提示、`forceClose`、退場／高亮動效；郵件降噪（自檢標識、異常才發彙總、拒發空信） |
+| **V1.5** | 2026-12-25 | 溝通未讀紅點：事項級未讀徽標與頂欄全局入口、已讀遊標 CAS 防競態、45 秒局部增量輪詢，手機端首屏可見 |
+| *前期 v25–v35* | 2026-12-23 | 優先級徽標與排序、主辦／協作拆分、編輯軟鎖與衝突草稿、節點進度摺疊、左側篩選浮層、視圖切換動效 |
+
+<br>
+
+## 問 <a id="問"></a>
+
+<details>
+<summary>為何「節點 2/2」勾完仍未歸檔？</summary>
+<br>卡片只展示該成員名下節點，而服務端歸檔條件是任務**全部**節點完成。V1.4 起卡片並示「全任務 a/b」並列出其餘未勾節點歸屬人；負責人可確認後「直接完結」。
+</details>
+
+<details>
+<summary>為何每天仍收到工作提醒郵件？</summary>
+<br>`/api/pending` 彙總逾期／今日／明日截止之未完成節點，事未勾完則每日 08:30 續發，按人按日冪等。自檢郵件已標明「測試郵件，非真實待辦」，彙總回執預設僅在異常時發送。
+</details>
+
+<details>
+<summary>公開倉是否包含真實郵箱、口令或生產數據？</summary>
+<br>不含。`sender/reminder_config.json`、`send_state.json`、`qa/` 下備份、截圖、發布回執與逐版上線記錄皆由 `.gitignore` 擯除；`reminder_config.json.example` 僅為佔位文本。
+</details>
+
+<details>
+<summary>此倉可以直接自建部署嗎？</summary>
+<br>源碼齊備，但需自備 QW Pages（或兼容 Node 託管）與 Supabase 實例，按 `migrations/` 建表並注入環境變量；本地回歸可先以 `tests/prelaunch/mock_stack.js` 在內存中跑通，不碰線上數據。
+</details>
+
+<br>
+
+---
+
+<div align="center">
+
+<img src="docs/assets/seal-xicheng.svg" alt="西城閒人" width="48"/>
+
+<br>
+
+<sub>紙承墨，墨載意，意馭器</sub>
+<br><sub>西城閒人 · 識</sub>
+<br><sub>本專案尚未附許可文件，使用與再發布從後續聲明 · © 2026 ・ LEE20260315</sub>
+
+</div>

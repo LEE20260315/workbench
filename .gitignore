@@ -10,6 +10,7 @@ __pycache__/
 
 # 测试/临时产物
 *.png
+!docs/assets/banner-xicheng.png
 *.txt
 *.bak
 live.html
@@ -20,6 +21,7 @@ repro.html
 qa/backup/
 qa/artifacts/
 qa/release/
+qa/release-v*.md
 qa/qw_pages_cli.js
 qa/_index_check.js
 
