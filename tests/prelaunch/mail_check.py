@@ -30,6 +30,16 @@ def record(cid, name, ok, detail="", severity="medium"):
     print(f"[{'PASS' if ok else 'FAIL'}] {cid} {name} · {str(detail)[:300]}")
 
 
+def _mime_parts(raw):
+    import email
+    from email.header import decode_header, make_header
+    m = email.message_from_string(raw)
+    subj = str(make_header(decode_header(m.get("Subject") or "")))
+    payload = m.get_payload(decode=True)
+    body = payload.decode(m.get_content_charset() or "utf-8", "replace") if payload is not None else (m.get_payload() or "")
+    return subj, body
+
+
 def item(mid, name, email):
     return {
         "member_id": mid, "name": name, "email": email,
@@ -245,16 +255,16 @@ def main():
                 details.append(f"{label}: exit={r['code']}, calls={len(api.calls)}, smtp={len(r['instances'])}")
             record("MAIL-03", "缺少/拼错/多个参数均直接退出码 2，不会误入正式发送", ok_all, "; ".join(details), "high")
 
-        # 3. 正常发送 + 确认 + 汇总邮件。
+        # 3. 正常发送 + 确认；默认 summary_mode=issues（无异常不发汇总回执，减少董理收到的邮件噪音）。
         api.calls.clear(); api.items = [item(1, "董理", "boss@test.local"), item(2, "唐丽", "tang@test.local")]
         api.confirmed.clear(); api.confirm_fail = 0; api.confirm_ok_false = False
         with SenderEnv(api, extra={"owner_email": "owner@test.local"}) as env:
             r = env.run(["--send"])
             tos = [m["to"][0] for m in r["mailbox"]]
             confirms = [c[2]["member_id"] for c in api.calls if c[1] == "/api/confirm"]
-            ok = (r["code"] == 0 and sorted(tos) == ["boss@test.local", "owner@test.local", "tang@test.local"]
+            ok = (r["code"] == 0 and sorted(tos) == ["boss@test.local", "tang@test.local"]
                   and sorted(confirms) == [1, 2] and r["state"] == {})
-            record("MAIL-04", "--send 正常发送两封提醒 + 一封汇总，并逐个确认、状态清空", ok,
+            record("MAIL-04", "--send 正常发送两封提醒并逐个确认、状态清空；默认无异常不发汇总回执", ok,
                    f"exit={r['code']}; to={tos}; confirms={confirms}; state={r['state']}; stderr={r['err'].strip()[-160:]!r}", "high")
 
         # 4. SMTP 已成功但确认失败：首次不标记已确认、写 unconfirmed；第二次只补确认，绝不重发邮件。
@@ -341,18 +351,57 @@ def main():
         finally:
             api6.close()
 
-        # 10. 自检模式只给 owner_email 发一封；不产生业务确认。
+        # 10. 自检模式只给 owner_email 发一封；标题与正文显著标注测试，不写业务确认/状态。
         api7 = FakeApi(); api7.items = []
         try:
             with SenderEnv(api7, extra={"owner_email": "owner@test.local"}) as env:
                 a = env.run(["--test-self"])
                 confirms = [c for c in api7.calls if c[1] == "/api/confirm"]
+                subj, body = _mime_parts(a["mailbox"][0]["msg"]) if a["mailbox"] else ("", "")
+                marked = "测试邮件" in subj and "不是真实待办" in body
                 ok = (a["code"] == 0 and len(a["mailbox"]) == 1 and a["mailbox"][0]["to"] == ["owner@test.local"]
-                      and not confirms and a["state"] is None)
-                record("MAIL-11", "--test-self 只给负责人发样例，不写业务确认、不写状态", ok,
-                       f"exit={a['code']}; to={[m['to'] for m in a['mailbox']]}; confirms={len(confirms)}")
+                      and not confirms and a["state"] is None and marked)
+                record("MAIL-11", "--test-self 只给负责人发样例，标题/正文明确标测试，不写确认/状态", ok,
+                       f"exit={a['code']}; to={[m['to'] for m in a['mailbox']]}; subj={subj!r}; marked={marked}; confirms={len(confirms)}")
         finally:
             api7.close()
+
+        # 12. 空清单条目且无正文的数据异常：绝不发空邮件，返回非零并跳过确认。
+        api9 = FakeApi(); api9.items = [item(20, "空数据", "empty@test.local")]
+        api9.items[0]["entries"] = []; api9.items[0]["content"] = "   "
+        try:
+            with SenderEnv(api9, extra={"owner_email": "owner@test.local", "summary_mode": "off"}) as env:
+                a = env.run(["--send"])
+                ok = (a["code"] == 1 and a["mailbox"] == [] and not api9.confirmed and "空内容" in a["out"])
+                record("MAIL-13", "条目与正文均为空时跳过发送、不发空邮件、不写确认", ok,
+                       f"exit={a['code']}; mails={len(a['mailbox'])}; out={a['out'].strip()[-120:]!r}", "high")
+        finally:
+            api9.close()
+
+        # 13. summary_mode：always 正常发回执；off 即使异常也不发回执；issues 异常时发回执并标"不是待办"。
+        try:
+            apiA = FakeApi(); apiA.items = [item(21, "甲", "a@test.local")]
+            with SenderEnv(apiA, extra={"owner_email": "owner@test.local", "summary_mode": "always"}) as env:
+                r = env.run(["--send"])
+                always_ok = sorted(m["to"][0] for m in r["mailbox"]) == ["a@test.local", "owner@test.local"]
+            apiB = FakeApi(); apiB.items = [item(22, "乙", "b@test.local")]; apiB.confirm_fail = 9
+            with SenderEnv(apiB, extra={"owner_email": "owner@test.local", "summary_mode": "off"}) as env:
+                r = env.run(["--send"])
+                off_ok = [m["to"][0] for m in r["mailbox"]] == ["b@test.local"]
+            apiC = FakeApi(); apiC.items = [item(23, "丙", "c@test.local")]; apiC.confirm_fail = 9
+            with SenderEnv(apiC, extra={"owner_email": "owner@test.local"}) as env:
+                r = env.run(["--send"])
+                summaries = [m for m in r["mailbox"] if m["to"][0] == "owner@test.local"]
+                if summaries:
+                    sj, sb = _mime_parts(summaries[0]["msg"])
+                    issues_ok = len(summaries) == 1 and "每日发信汇总" in sj and "不是待办" in sb and "丙" in sb
+                else:
+                    issues_ok = False
+            ok = always_ok and off_ok and issues_ok
+            record("MAIL-14", "summary_mode 三档语义：always 发 / off 不发 / issues 仅异常发且注明不是待办", ok,
+                   f"always={always_ok}; off={off_ok}; issues={issues_ok}", "medium")
+        except Exception as e:
+            record("MAIL-14", "summary_mode 三档语义", False, repr(e), "medium")
 
         # 11. 状态文件损坏的检查在上面，此处再检查空 pending 的正式发送正常退出 0。
         api8 = FakeApi(); api8.items = []

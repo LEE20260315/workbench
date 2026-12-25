@@ -6,5 +6,6 @@
   "smtp_port": 465,
   "smtp_user": "你的QQ邮箱@qq.com",
   "smtp_pass": "QQ邮箱的SMTP授权码(不是登录密码)",
-  "owner_email": "董理的QQ邮箱@qq.com"
+  "owner_email": "董理的QQ邮箱@qq.com",
+  "summary_mode": "issues"
 }

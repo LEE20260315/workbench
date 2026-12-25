@@ -805,8 +805,9 @@ def main():
                 cb = rp.locator("#mDetail .node", has_text="重开验证节点").locator("input[type=checkbox]").first
                 cb.uncheck()
                 rp.wait_for_timeout(700)
-                dlg_msg = next((d["message"] for d in reversed(DIALOGS) if "重开" in d.get("message", "")), "")
-                ro_alert = "负责人" in dlg_msg and "重开" in dlg_msg
+                toast_txt = rp.evaluate("() => { const el=document.getElementById('toasts'); return el ? el.innerText : ''; }")
+                dlg_msg = next((d["message"] for d in reversed(DIALOGS) if "重开" in d.get("message", "")), "") or toast_txt
+                ro_alert = ("负责人" in dlg_msg or "待审批" in dlg_msg) and "重开" in dlg_msg
                 st_a2, appr2 = api(BASE, "/api/approvals", token=bt2)
                 pend2 = [a for a in (appr2 if isinstance(appr2, list) else []) if a.get("kind") == "reopen" and a.get("task_id") == ro_id and a.get("status") == "pending"]
                 st_b6, boot6 = api(BASE, "/api/bootstrap", token=bt2)
@@ -835,6 +836,202 @@ def main():
                     api(BASE, "/api/task/delete", {"id": ro_id}, token=bt2)
             except Exception as e:  # noqa: BLE001
                 record("UI-37", "成员取消已完成任务节点转「重开申请」提示，负责人审批面板可见节点名并批准后任务退回进行中", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-38：人物视图显示全任务进度与剩余节点提示；负责人勾完自有节点后确认直接完结，且播退场动画再归入已展开「已完成」
+            try:
+                bt38 = api_login(BASE, "董理", "boss-code")
+                st_a38, add38 = api(BASE, "/api/task/add", {"title": TAG + "_部分归档", "owners": [2], "collaborators": [3], "nodes": [{"name": "自有节点甲", "member_id": 2}, {"name": "他人节点乙", "member_id": 3}]}, token=bt38)
+                t38 = add38.get("task_id") if isinstance(add38, dict) else None
+                ctx38 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
+                p38 = ctx38.new_page(); attach(p38, "partial-arch")
+                p38.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p38.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p38, "董理", "boss-code")
+                wait_app(p38, "负责人视图")
+                close_setup_if_open(p38, "董理-38")
+                p38.wait_for_function("() => VIEW==='people'", timeout=10000)
+                p38.wait_for_timeout(300)
+                card_zs = p38.locator("#app .card", has=p38.locator(".mname", has_text="张三")).first
+                tblock = card_zs.locator(".task", has_text=TAG + "_部分归档").first
+                fold_txt = tblock.locator(".foldbtn").inner_text()
+                hint_txt = tblock.locator(".resthint").inner_text() if tblock.locator(".resthint").count() else ""
+                has_btn = tblock.locator("[data-force-close]").count() == 1
+                shows_all = ("全任务 0/2" in fold_txt) and ("他人节点乙" in hint_txt) and has_btn
+                dlg_n0 = len(DIALOGS)
+                tblock.locator(".node", has_text="自有节点甲").locator("input[type=checkbox]").check()
+                p38.wait_for_selector(f'#app .task.completing[data-task="{t38}"]', state="attached", timeout=3000)
+                saw_completing = True
+                p38.wait_for_selector(f'#app .arch-body .task[data-task="{t38}"]', state="attached", timeout=10000)
+                after_state = p38.evaluate("""(tid) => {
+                    const t = DATA.tasks.find(x => x.id === tid);
+                    const arch = [...document.querySelectorAll('.arch-body')].find(b => !b.classList.contains('collapsed') && b.querySelector('.task[data-task="'+tid+'"]'));
+                    const glow = arch ? arch.querySelectorAll('.task.just-done').length : 0;
+                    return { status: t && t.status, archOpen: !!arch, glow, toasts: (document.getElementById('toasts')||{}).innerText || '' };
+                }""", t38)
+                confirms38 = [d["message"] for d in DIALOGS[dlg_n0:] if d["type"] == "confirm" and "直接完结" in d["message"]]
+                ok38 = (shows_all and saw_completing and after_state["status"] == "done" and after_state["archOpen"]
+                        and after_state["glow"] >= 1 and "已归档到「已完成」" in after_state["toasts"] and len(confirms38) == 1)
+                shot(p38, "ui38-archive.png")
+                record("UI-38", "人物视图全任务计数/剩余提示/负责人直接完结确认 + 退场动画后归入已展开已完成并高亮", ok38,
+                       f"fold={fold_txt!r} hint={hint_txt[:70]!r} state={after_state} confirms={len(confirms38)}", "high")
+                ctx38.close()
+                if t38:
+                    api(BASE, "/api/task/delete", {"id": t38}, token=bt38)
+            except Exception as e:  # noqa: BLE001
+                record("UI-38", "人物视图全任务计数/剩余提示/负责人直接完结确认 + 归档动效", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-39：看板视图全部节点勾完自动归档 → 已完成列自动展开、卡片带 just-done 高亮与 toast（无确认弹窗）
+            try:
+                bt39 = api_login(BASE, "董理", "boss-code")
+                st_a39, add39 = api(BASE, "/api/task/add", {"title": TAG + "_看板归档", "owners": [2], "nodes": [{"name": "看板唯一节点", "member_id": 2}]}, token=bt39)
+                t39 = add39.get("task_id") if isinstance(add39, dict) else None
+                ctx39 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
+                p39 = ctx39.new_page(); attach(p39, "board-arch")
+                p39.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p39.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p39, "董理", "boss-code")
+                wait_app(p39, "负责人视图")
+                close_setup_if_open(p39, "董理-39")
+                click_view(p39, "board")
+                p39.wait_for_selector(f'#app .col-body .task[data-task="{t39}"]', state="attached", timeout=10000)
+                fold39 = p39.locator(f'#app .task[data-task="{t39}"] .foldbtn').first
+                if fold39.get_attribute("aria-expanded") != "true":
+                    fold39.click()
+                    p39.wait_for_timeout(250)
+                dlg_n1 = len(DIALOGS)
+                p39.locator(f'#app .task[data-task="{t39}"] input[type=checkbox]').first.check()
+                p39.wait_for_selector(f'#app [data-donecol] .task[data-task="{t39}"]', state="attached", timeout=10000)
+                st39 = p39.evaluate("""(tid) => {
+                    const col = document.querySelector('[data-donecol]');
+                    const card = col && col.querySelector('.task[data-task="'+tid+'"]');
+                    return { status: DATA.tasks.find(x => x.id===tid)?.status, expanded: col && !col.classList.contains('collapsed'),
+                             glow: !!(card && card.classList.contains('just-done')), toasts: (document.getElementById('toasts')||{}).innerText || '' };
+                }""", t39)
+                new_confirm = [d for d in DIALOGS[dlg_n1:] if d["type"] == "confirm"]
+                ok39 = (st39["status"] == "done" and st39["expanded"] and st39["glow"]
+                        and "已归档到「已完成」" in st39["toasts"] and not new_confirm)
+                record("UI-39", "看板视图勾完自动归档：已完成列自动展开、just-done 高亮、toast 提示且无多余确认", ok39,
+                       f"state={st39} extraConfirm={len(new_confirm)}", "high")
+                ctx39.close()
+                if t39:
+                    api(BASE, "/api/task/delete", {"id": t39}, token=bt39)
+            except Exception as e:  # noqa: BLE001
+                record("UI-39", "看板视图勾完自动归档动效", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-40：别人发评论 → 原地轮询亮红点（不重建卡片 DOM）+ 顶栏全局入口 → 点击红点定位新评论并标已读
+            try:
+                bt40 = api_login(BASE, "董理", "boss-code")
+                lt40 = api_login(BASE, "李四", "lisi-code")
+                st_c40, add40 = api(BASE, "/api/task/add", {"title": TAG + "_红点闭环", "owners": [2], "collaborators": [3], "nodes": [{"name": "红点验证节点", "member_id": 2}]}, token=bt40)
+                t40 = add40.get("task_id") if isinstance(add40, dict) else None
+                ctx_a = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai")
+                pa = ctx_a.new_page(); attach(pa, "unread-receiver")
+                pa.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                pa.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(pa, "张三", "zhangsan-code")
+                wait_app(pa, "个人视图")
+                close_setup_if_open(pa, "张三-40")
+                pa.wait_for_selector(f'#app .task[data-task="{t40}"]', state="attached", timeout=10000)
+                pa.evaluate("() => { document.querySelectorAll('[data-cmt-slot]').forEach(el => { el.__domMark = 'orig'; }); }")
+                card_dom_mark = pa.evaluate(f"() => document.querySelector('#app .task[data-task=\"{t40}\"]').__domMark || 'node-mark'")
+                pa.evaluate(f"() => {{ document.querySelector('#app .task[data-task=\"{t40}\"]').__keep = 1; }}")
+
+                # 李四通过接口发一条评论给张三；李四自己不应因此亮红点
+                api(BASE, "/api/comment", {"task_id": t40, "body": "张三麻烦更新一下最新进度"}, token=lt40)
+                ctx_b = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai")
+                pb = ctx_b.new_page(); attach(pb, "unread-author")
+                pb.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                pb.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(pb, "李四", "lisi-code")
+                wait_app(pb, "个人视图")
+                close_setup_if_open(pb, "李四-40")
+                author_self_unread = pb.evaluate(f"() => !!(UNREAD_CMT[{t40}] && UNREAD_CMT[{t40}].count > 0)")
+
+                # 张三不刷新页面，仅触发增量轮询：红点应在原卡片槽位出现，卡片 DOM 节点未被替换
+                pa.evaluate("() => pollUnread()")
+                pa.wait_for_selector(f'[data-cmt-slot="{t40}"] .cmtbadge.unread', state="visible", timeout=10000)
+                same_dom = pa.evaluate(f"() => document.querySelector('#app .task[data-task=\"{t40}\"]').__keep === 1")
+                badge_txt = pa.locator(f'[data-cmt-slot="{t40}"] .cmtbadge.unread').first.inner_text()
+                top_btn_vis = pa.locator("#btnCmtUnread").is_visible()
+                top_btn_txt = pa.locator("#btnCmtUnread").inner_text()
+                shot(pa, "ui40-unread-badge.png")
+                # 点击红点徽章：打开详情、新评论带 .new 高亮与「新」标、红点和顶栏入口消除，服务端游标已持久化
+                pa.locator(f'[data-cmt-slot="{t40}"] .cmtbadge.unread').first.click()
+                pa.wait_for_selector("#mDetail.on", state="visible", timeout=10000)
+                pa.wait_for_selector("#cmtList .cmt.new", state="attached", timeout=10000)
+                new_cnt = pa.locator("#cmtList .cmt.new").count()
+                new_tag_txt = pa.locator("#cmtList .cmt.new .cmt-newtag").first.inner_text() if pa.locator("#cmtList .cmt.new .cmt-newtag").count() else ""
+                pa.wait_for_function("(tid) => !UNREAD_CMT[tid]", arg=t40, timeout=10000)
+                pa.wait_for_timeout(600)
+                cleared_ui = (not pa.locator(f'[data-cmt-slot="{t40}"] .cmtbadge.unread').count()) and (not pa.locator("#btnCmtUnread").is_visible())
+                st_r40, bt_r40 = api(BASE, "/api/bootstrap", token=api_login(BASE, "张三", "zhangsan-code"))
+                persisted_read = not ((bt_r40.get("unread_comments") or {}).get(str(t40)) or bt_r40.get("unread_comments", {}).get(t40))
+                ok40 = (card_dom_mark == "node-mark" and not author_self_unread and same_dom and "未读" in badge_txt
+                        and top_btn_vis and "沟通提醒" in top_btn_txt and new_cnt == 1 and new_tag_txt == "新"
+                        and cleared_ui and persisted_read)
+                record("UI-40", "沟通未读闭环：他人评论轮询原地亮红点（不重建卡片）→点红点定位新评论→已读持久化消除、作者自身不亮", ok40,
+                       f"author_self={author_self_unread} same_dom={same_dom} badge={badge_txt!r} top={top_btn_txt!r} new={new_cnt} cleared={cleared_ui} persisted={persisted_read}", "high")
+                pa.close(); pb.close(); ctx_a.close(); ctx_b.close()
+                if t40:
+                    api(BASE, "/api/task/delete", {"id": t40}, token=bt40)
+            except Exception as e:  # noqa: BLE001
+                record("UI-40", "沟通未读红点闭环", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+
+            # UI-41：顶栏「沟通提醒」面板汇总多条未读、点条目进详情消红点；手机 390px 下有未读时页面无横向溢出
+            try:
+                bt41 = api_login(BASE, "董理", "boss-code")
+                lt41 = api_login(BASE, "李四", "lisi-code")
+                tids41 = []
+                for suffix in ("_汇总甲", "_汇总乙"):
+                    _, r = api(BASE, "/api/task/add", {"title": TAG + suffix, "owners": [2], "collaborators": [3], "nodes": [{"name": "汇总节点", "member_id": 2}]}, token=bt41)
+                    tids41.append(r.get("task_id"))
+                for tid, msg in zip(tids41, ["第一条意见内容", "第二条意见内容"]):
+                    st_c, _ = api(BASE, "/api/comment", {"task_id": tid, "body": msg}, token=lt41)
+                    assert st_c == 200, f"准备评论失败 HTTP {st_c}"
+                ctx41 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p41 = ctx41.new_page(); attach(p41, "unread-panel")
+                p41.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p41.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p41, "张三", "zhangsan-code")
+                wait_app(p41, "个人视图")
+                close_setup_if_open(p41, "张三-41")
+                p41.locator("#btnCmtUnread").click()
+                p41.wait_for_selector("#mUnread.on", state="visible", timeout=10000)
+                items = p41.locator("#unreadList .uc-item")
+                list_count_ok = all(p41.locator(f'#unreadList .uc-item[data-uc-task="{t}"]').count() == 1 for t in tids41 if t)
+                p41.locator(f'#unreadList .uc-item[data-uc-task="{tids41[0]}"]').first.click()
+                p41.wait_for_selector("#mDetail.on", state="visible", timeout=10000)
+                p41.wait_for_selector(f"#cmtList .cmt", state="attached", timeout=10000)
+                body_ok = "第一条意见内容" in p41.locator("#cmtList").inner_text()
+                p41.wait_for_timeout(500)
+                remaining_after_one = p41.evaluate(f"() => (UNREAD_CMT[{tids41[0]}] ? 1 : 0) + (UNREAD_CMT[{tids41[1]}] ? 1 : 0)")
+                p41.keyboard.press("Escape")
+                p41.wait_for_timeout(300)
+                ctx41.close()
+
+                # 390px 移动端：张三有未读（tids41[1] 尚未读）时，顶栏提示可见且文档无横向滚动
+                mctx = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai", is_mobile=True, has_touch=True, reduced_motion="reduce")
+                mp = mctx.new_page(); attach(mp, "unread-mobile")
+                mp.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                mp.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(mp, "张三", "zhangsan-code")
+                wait_app(mp, "个人视图")
+                close_setup_if_open(mp, "张三-41m")
+                mp.wait_for_selector("#btnCmtUnread", state="visible", timeout=10000)
+                # 手机端红点按钮必须在首屏无需横向滚动即完整可见（不能被排在右侧滚出视口）
+                in_view = mp.evaluate("() => { const b = document.getElementById('btnCmtUnread').getBoundingClientRect(); return b.left >= 0 && b.right <= window.innerWidth; }")
+                overflow = mp.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
+                m_badge = mp.locator(f'[data-cmt-slot="{tids41[1]}"] .cmtbadge.unread').count() >= 1
+                shot(mp, "ui41-mobile-unread.png")
+                mctx.close()
+                ok41 = list_count_ok and body_ok and remaining_after_one == 1 and (not overflow) and m_badge and in_view
+                record("UI-41", "顶栏未读沟通面板汇总列表/点击跳转消除 + 390px 手机端红点首屏完整可见且无横向溢出", ok41,
+                       f"list_ok={list_count_ok} body_ok={body_ok} remain={remaining_after_one} overflow={overflow} m_badge={m_badge} in_view={in_view}", "high")
+                for tid in tids41:
+                    if tid:
+                        api(BASE, "/api/task/delete", {"id": tid}, token=bt41)
+            except Exception as e:  # noqa: BLE001
+                record("UI-41", "沟通提醒面板与移动端", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
 
             browser.close()
     finally:

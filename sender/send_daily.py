@@ -92,19 +92,26 @@ def render_html(name, today, entries, site):
     groups = OrderedDict()
     for e in entries:
         key = (e.get("cat", "任务"), e.get("task", ""))
-        g = groups.setdefault(key, {"nodes": [], "task_overdue": None})
+        g = groups.setdefault(key, {"nodes": [], "task_overdue": None, "approvals": []})
         if e.get("type") == "node":
             g["nodes"].append(e)
+        elif e.get("type") == "approval":
+            g["approvals"].append(e)
         else:
             g["task_overdue"] = e
     RED = "#c15b4d"; AMBER = "#b3853f"
     cards = []
     for (cat, task), g in groups.items():
-        od = bool(g["task_overdue"]) or any(n.get("overdue") for n in g["nodes"])
+        od = bool(g["task_overdue"]) or bool(g.get("approvals")) or any(n.get("overdue") for n in g["nodes"])
         bar = RED if od else AMBER
         inner = []
         if g["task_overdue"]:
             inner.append("<div style='margin:3px 0;color:%s;font-weight:700;font-size:14px'>整体 %s（你负责）</div>" % (RED, esc(g["task_overdue"]["tag"])))
+        for ap in g.get("approvals") or []:
+            titles = "、".join([str(x) for x in (ap.get("titles") or [])][:8])
+            inner.append("<div style='margin:6px 0;font-size:14px;color:#3d382f'>· %d 项完结申请待审批<span style='color:%s;font-weight:700;margin-left:8px'>%s</span></div>%s"
+                         % (int(ap.get("count") or 1), RED, esc(ap.get("tag", "")),
+                            ("<div style='margin:4px 0 0 14px;font-size:13px;color:#6c675d'>%s</div>" % esc(titles)) if titles else ""))
         for n in g["nodes"]:
             sc = RED if n.get("overdue") else AMBER
             inner.append("<div style='margin:6px 0;font-size:14px;color:#3d382f'>· %s<span style='color:%s;font-weight:700;margin-left:8px'>%s</span></div>" % (esc(n["node"]), sc, esc(n["tag"])))
@@ -296,12 +303,15 @@ def main(argv=None):
             {"type": "task", "cat": "行政", "task": "文件传送", "tag": "整体已逾期1天", "overdue": True},
             {"type": "node", "cat": "信息化", "task": "信息化平台建设与维护", "node": "各类信息化平台维护与安全巡检排障", "tag": "今天截止", "overdue": False},
         ]
-        body = render_html(c["boss_name"], today, sample, site)
+        body = ("<div style='max-width:560px;margin:0 auto 10px;padding:10px 14px;background:#fdf3e7;"
+                "border:1px solid #e7d4ab;border-radius:10px;color:#8a6524;font-size:13px'>"
+                "⚠ 这是一封邮件通道自检测试邮件，下方为示例数据，<b>不是真实待办</b>，无需处理。</div>"
+                ) + render_html(c["boss_name"], today, sample, site)
         try:
             srv = smtplib.SMTP_SSL(c.get("smtp_host", "smtp.qq.com"), c.get("smtp_port", 465), timeout=30)
             try:
                 srv.login(c["smtp_user"], c["smtp_pass"])
-                srv.sendmail(c["smtp_user"], [to], build_msg(c["boss_name"], to, "【工作台】邮件自检 " + today, body, c["smtp_user"], True))
+                srv.sendmail(c["smtp_user"], [to], build_msg(c["boss_name"], to, "【工作台】邮件自检（测试邮件，非真实待办） " + today, body, c["smtp_user"], True))
             finally:
                 try:
                     srv.quit()
@@ -393,8 +403,13 @@ def main(argv=None):
             entries = it.get("entries") or []
             if entries:
                 body = render_html(name, today, entries, site); is_html = True
-            else:
+            elif str(it.get("content") or "").strip():
                 body = it.get("content", ""); is_html = False
+            else:
+                # 绝不允许发出空正文的邮件（历史上出现过“没有内容”的收件）。
+                print("跳过发送：%s 清单条目与正文均为空（数据异常，请检查 /api/pending）" % name)
+                skipped.append(name + "（空内容）")
+                continue
             msg = build_msg(name, email, "【工作台】%s 今日待办 %s" % (name, today), body, from_email, is_html)
             now = datetime.now(timezone.utc).isoformat()
             state[key] = {"status": "sending", "member_id": it["member_id"], "name": name, "email": email,
@@ -442,8 +457,15 @@ def main(argv=None):
         except Exception:
             pass
 
-    if c.get("owner_email") and (sent or unconfirmed or uncertain):
-        summary = "今日已发送并确认：" + ("、".join(sent) or "无")
+    # 汇总回执降噪：默认 issues＝只有出现异常（未确认/不确定/跳过失败）才给 owner 发回执；
+    # always＝每天都发；off＝从不发。可在 reminder_config.json 里配 "summary_mode"。
+    summary_mode = str(c.get("summary_mode") or "issues").lower()
+    has_issues = bool(unconfirmed or uncertain or skipped)
+    want_summary = (summary_mode == "always") or (summary_mode == "issues" and has_issues)
+    if c.get("owner_email") and want_summary:
+        summary = ("本邮件是工作台每日提醒的自动发信回执，不是待办，无需处理。\n"
+                   "（回执频率可在 sender/reminder_config.json 里用 summary_mode 调整：issues=仅有异常时发（默认）/ always=每天都发 / off=关闭）\n\n")
+        summary += "今日已发送并确认：" + ("、".join(sent) or "无")
         if unconfirmed:
             summary += "；已发出但工作台未确认（下次只补确认）：" + "、".join(unconfirmed)
         if uncertain:

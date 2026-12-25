@@ -480,6 +480,88 @@ function filterFor(mine, v) {
   if (v.role === 'boss') return mine.tasks;
   return mine.tasks.filter(t => t.owners.includes(+v.m) || (t.collaborators || []).includes(+v.m) || t.nodes.some(n => n.member_id === +v.m));
 }
+// ---- 沟通未读提醒：每个成员一条 settings KV（cmt_read:<memberId>），记录 { 任务id: 已读到的时间戳ms } ----
+const CMT_READ_PREFIX = 'cmt_read:';
+// 单成员游标上限取 40：既覆盖全部常用在办任务，又保证下面 value=eq.<原文> 做 CAS 时编码后的 URL 约 1KB（不撞 URL 长度上限）。
+const CMT_READ_MAX_TASKS = 40;
+const cmtReadKey = (mid) => CMT_READ_PREFIX + (+mid);
+
+function parseCmtCursorMap(raw) {
+  try {
+    const o = JSON.parse(raw || '{}');
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
+    const out = {};
+    for (const [k, val] of Object.entries(o)) {
+      const tid = +k, ts = Number(val);
+      if (Number.isInteger(tid) && tid > 0 && Number.isFinite(ts) && ts > 0) out[String(tid)] = ts;
+    }
+    return out;
+  } catch { return {}; }
+}
+
+// 纯函数：只统计“别人写的、且晚于我已读游标”的评论，且只统计调用方已鉴权可见的任务集合。
+// 返回 { unread: { taskId: { count, last_at, last_author, since } }, totals: { taskId: 评论总数 } }（不含评论正文，轻量）。
+function computeUnreadComments(tasks, cmts, cursorMap, myId) {
+  const allowed = new Set((tasks || []).map(t => +t.id));
+  const unread = {}, totals = {};
+  for (const c of (cmts || [])) {
+    const tid = +c.task_id;
+    if (!allowed.has(tid)) continue;
+    totals[tid] = (totals[tid] || 0) + 1;
+    if (+c.member_id === +myId) continue; // 自己写的对自己永远不算未读
+    const ts = Date.parse(c.created_at) || 0;
+    const cursor = cursorMap[String(tid)] || 0;
+    if (ts <= cursor) continue;
+    if (!unread[tid]) unread[tid] = { count: 0, last_at: c.created_at, last_author: c.author || '', since: cursor };
+    unread[tid].count++;
+    if (ts >= (Date.parse(unread[tid].last_at) || 0)) { unread[tid].last_at = c.created_at; unread[tid].last_author = c.author || ''; }
+  }
+  return { unread, totals };
+}
+
+async function getUnreadCommentsFor(v, tasks) {
+  const [cmts, rows] = await Promise.all([
+    getRows('comments', 'select=task_id,member_id,author,created_at').catch(() => []),
+    getRows('settings', `key=eq.${encodeURIComponent(cmtReadKey(v.m))}&select=value`).catch(() => []),
+  ]);
+  const map = rows[0] ? parseCmtCursorMap(rows[0].value) : {};
+  return computeUnreadComments(tasks, cmts, map, +v.m);
+}
+
+// 已读游标只能向前推进且封顶于 min(seen_at, 服务器当前时间)：
+// 1) seen_at 由客户端传“界面实际渲染出的最新一条评论时间”，避免拉取列表后才到达的新评论被误标已读；
+// 2) 单调递增 + CAS（value 原文比对）避免多端同时阅读互相回退或覆盖丢更新。
+async function advanceCmtCursor(memberId, taskId, seenAtMs) {
+  const tid = +taskId;
+  const cand = Math.min(Math.max(1, Math.floor(Number(seenAtMs) || 0)), Date.now());
+  const key = cmtReadKey(memberId);
+  for (let i = 0; i < 5; i++) {
+    const rows = await getRows('settings', `key=eq.${encodeURIComponent(key)}&select=value`);
+    const cur = rows[0];
+    const map = cur ? parseCmtCursorMap(cur.value) : {};
+    const nextMap = Object.assign({}, map, { [String(tid)]: Math.max(map[String(tid)] || 0, cand) });
+    // 裁剪最久未读的条目（按游标时间排序保留最新 N 个）
+    const keys = Object.keys(nextMap);
+    let trimmed = nextMap;
+    if (keys.length > CMT_READ_MAX_TASKS) {
+      const keep = new Set(keys.sort((a, b) => nextMap[b] - nextMap[a]).slice(0, CMT_READ_MAX_TASKS));
+      trimmed = {};
+      for (const k of keys) if (keep.has(k)) trimmed[k] = nextMap[k];
+    }
+    const value = JSON.stringify(trimmed);
+    if (cur && cur.value === value) return { ok: true, cursor: trimmed[String(tid)] };
+    if (cur) {
+      const out = await patch('settings', `key=eq.${encodeURIComponent(key)}&value=eq.${encodeURIComponent(cur.value)}`, { value });
+      if (out && out.length) return { ok: true, cursor: trimmed[String(tid)] };
+    } else {
+      try {
+        await post('settings', [{ key, value }]);
+        return { ok: true, cursor: trimmed[String(tid)] };
+      } catch (e) { /* 并发插入撞主键：重试走 CAS 分支 */ }
+    }
+  }
+  return { ok: false };
+}
 // 任务级授权: 先确认任务存在, 再检查负责人或参与关系(负责/协作/节点成员)。
 async function taskAccess(v, taskId) {
   const id = +taskId;
@@ -513,7 +595,8 @@ async function bootstrapFor(v) {
   const pendings = allAppr.filter(a => a.status === 'pending' && (isBoss || +a.requester_id === +v.m));
   pendings.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)));
   const approvals = pendings.slice(0, 50).map(a => apprPublic(a, isBoss));
-  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals };
+  const { unread: unreadComments } = await getUnreadCommentsFor(v, tasks);
+  return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals, unread_comments: unreadComments };
 }
 async function computeReminders(v) {
   const mine = await assemble();
@@ -866,6 +949,23 @@ const server = http.createServer(async (req, res) => {
         if (!lk.external) await lk.release();
       }
     }
+    if (req.method === 'GET' && p === '/api/comments/unread') {
+      // 轻量轮询接口：只返回未读计数/元信息与评论总数，不拉评论正文
+      const mine = await assemble();
+      const r = await getUnreadCommentsFor(v, filterFor(mine, v));
+      return json(res, 200, r);
+    }
+    if (req.method === 'POST' && p === '/api/comment/read') {
+      const b = await readBody(req); const tid = +b.task_id;
+      if (!Number.isInteger(tid) || tid <= 0) return json(res, 400, { error: '缺少有效 task_id' });
+      const seenAt = Number(b.seen_at);
+      if (!Number.isFinite(seenAt) || seenAt <= 0) return json(res, 400, { error: '缺少有效 seen_at' });
+      const acc = await taskAccess(v, tid);
+      if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      const r = await advanceCmtCursor(v.m, tid, seenAt);
+      if (!r.ok) return json(res, 409, { error: '已读标记并发冲突，请稍后刷新' });
+      return json(res, 200, { ok: true, cursor: r.cursor });
+    }
     if (req.method === 'GET' && p === '/api/comments') {
       const tid = +u.searchParams.get('task_id'); if (!tid) return json(res, 400, { error: '缺少 task_id' });
       const acc = await taskAccess(v, tid);
@@ -882,6 +982,8 @@ const server = http.createServer(async (req, res) => {
         const ms = await getRows('members', `id=eq.${+v.m}&select=name`);
         const author = (ms[0] && ms[0].name) || '';
         const created = (await post('comments', [{ task_id: tid, member_id: +v.m, author, body: body.slice(0, 2000) }], { prefer: 'return=representation' }))[0];
+        // 发评论的人自然已读过当前内容：把自己的已读游标推进到刚发出的这条评论时间
+        try { await advanceCmtCursor(v.m, tid, Date.parse(created && created.created_at) || Date.now()); } catch (_) {}
         await logActivity(tid, +v.m, v.n, '新增沟通记录');
         return created;
       });
@@ -951,6 +1053,27 @@ const server = http.createServer(async (req, res) => {
         logActivity(id, +v.m, v.n, '状态改为「' + st + '」');
         if (st === 'done') await closePendingComplete(id, 'approved', '任务已直接完结', v.n || '');
         return json(res, 200, { ok: true, status: st });
+      } finally {
+        if (!lk.external) await lk.release();
+      }
+    }
+    if (req.method === 'POST' && p === '/api/task/forceClose') {
+      // 负责人直接完结：把剩余未勾选节点视为完成并归档（仅负责人）。
+      if (!isBoss) return json(res, 403, { error: '仅负责人可直接完结' });
+      const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少任务 id' });
+      const cur = (await getRows('tasks', `id=eq.${id}&select=id,title,status`))[0];
+      if (!cur) return json(res, 404, { error: '任务不存在' });
+      if (cur.status === 'done') return json(res, 200, { ok: true, status: 'done', closed_nodes: 0 });
+      const lk = await beginTaskWrite(v, id, b.lock_token);
+      if (lk.error) return json(res, lk.error.status, lk.error.body);
+      try {
+        const nodes = await getRows('nodes', `task_id=eq.${id}`);
+        const undone = nodes.filter(n => !n.done);
+        for (const n of undone) await patch('nodes', `id=eq.${n.id}`, { done: true, done_at: new Date().toISOString() });
+        await patch('tasks', `id=eq.${id}`, { status: 'done', completed_at: new Date().toISOString() });
+        await logActivity(id, +v.m, v.n, undone.length ? '负责人直接完结：' + undone.length + ' 个未勾选节点视为完成' : '负责人直接完结任务');
+        await closePendingComplete(id, 'approved', '负责人直接完结', v.n || '');
+        return json(res, 200, { ok: true, status: 'done', closed_nodes: undone.length });
       } finally {
         if (!lk.external) await lk.release();
       }

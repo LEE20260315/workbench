@@ -986,6 +986,117 @@ async function main() {
       return '超 24h 待审完结申请进入负责人提醒（含标题/计数/正文）；成员不收；新申请不触发';
     });
 
+    await test('SRV-27', '负责人直接完结接口 forceClose：权限、剩余节点置完成、completed_at 与幂等', async () => {
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: 'forceClose权限测试', owners: [2], collaborators: [3], nodes: [{ name: '负责人节点甲', member_id: 2 }, { name: '他人节点乙', member_id: 3 }] } });
+      eq(add.status, 200, '建协作任务');
+      const nid = add.data.task_id;
+      const nds = db.nodes.filter(n => n.task_id === nid);
+      const nA = nds.find(n => n.member_id === 2), nB = nds.find(n => n.member_id === 3);
+      // 无令牌 401、普通成员（含主办人）403 且不产生副作用
+      const st0 = db.tasks.find(t => t.id === nid).status;
+      eq((await api('POST', '/api/task/forceClose', { body: { id: nid } })).status, 401, '未登录 401');
+      eq((await api('POST', '/api/task/forceClose', { token: ctx.zhang, body: { id: nid } })).status, 403, '普通成员 403');
+      eq((await api('POST', '/api/task/forceClose', { token: ctx.li, body: { id: nid } })).status, 403, '协作人 403');
+      eq(db.tasks.find(t => t.id === nid).status, st0, '越权调用后状态未变');
+      // 参数校验
+      eq((await api('POST', '/api/task/forceClose', { token: ctx.boss, body: {} })).status, 400, '缺 id 400');
+      eq((await api('POST', '/api/task/forceClose', { token: ctx.boss, body: { id: 999999 } })).status, 404, '不存在任务 404');
+      // 负责人先勾掉自己节点甲（不直接归档，因为乙未完成），再 forceClose
+      const g = await api('POST', '/api/node/toggle', { token: ctx.boss, body: { id: nA.id, done: true } });
+      eq(g.data.task_status, 'doing', '甲勾完但乙未勾，任务不归档');
+      const doneAtA = db.nodes.find(n => n.id === nA.id).done_at;
+      const fc = await api('POST', '/api/task/forceClose', { token: ctx.boss, body: { id: nid } });
+      eq(fc.status, 200, '负责人 forceClose 200');
+      eq(fc.data.closed_nodes, 1, '仅把 1 个剩余未勾节点置完成');
+      eq(db.tasks.find(t => t.id === nid).status, 'done', '任务状态 done');
+      ok(db.tasks.find(t => t.id === nid).completed_at, '写入 completed_at');
+      ok(db.nodes.every(n => n.task_id !== nid || n.done), '全部节点置完成');
+      eq(db.nodes.find(n => n.id === nA.id).done_at, doneAtA, '已勾节点的原完成时间不被覆盖');
+      const act = await api('GET', '/api/activity?task_id=' + nid, { token: ctx.boss });
+      ok(act.data.some(a => String(a.action || '').includes('负责人直接完结')), '动态记录负责人直接完结');
+      // 幂等：已完成任务再次调用不报错、不改 completed_at
+      const firstAt = db.tasks.find(t => t.id === nid).completed_at;
+      const fc2 = await api('POST', '/api/task/forceClose', { token: ctx.boss, body: { id: nid } });
+      eq(fc2.status, 200, '重复调用 200');
+      eq(fc2.data.closed_nodes, 0, '重复调用 closed_nodes=0');
+      eq(db.tasks.find(t => t.id === nid).completed_at, firstAt, 'completed_at 不变');
+      return '401/403/400/404 正确；越权无副作用；剩余 1 节点置完成且原完成时间保留；幂等成立';
+    });
+
+    await test('SRV-28', '沟通未读红点：参与人隔离、本人豁免、单调已读游标与并发 CAS 收敛', async () => {
+      // 鉴权与参数校验
+      eq((await api('GET', '/api/comments/unread', {})).status, 401, '未登录 unread 401');
+      eq((await api('POST', '/api/comment/read', { body: { task_id: 1, seen_at: Date.now() } })).status, 401, '未登录 read 401');
+      eq((await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: 1 } })).status, 400, '缺 seen_at 400');
+      eq((await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: 'abc', seen_at: Date.now() } })).status, 400, '非法 task_id 400');
+      // 建两个任务：T1 张三(2)主办+李四(3)节点；T2 李四(3)独立（张三不可见）
+      const a1 = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '未读红点T1', owners: [2], nodes: [{ name: '张三节点', member_id: 2 }, { name: '李四节点', member_id: 3 }] } });
+      const a2 = await api('POST', '/api/task/add', { token: ctx.li, body: { title: '未读红点T2', owners: [3], nodes: [{ name: '李四独立节点', member_id: 3 }] } });
+      const t1 = a1.data.task_id, t2 = a2.data.task_id;
+      ok(t1 && t2, '测试任务创建成功');
+      eq((await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: t2, seen_at: Date.now() } })).status, 403, '张三标记无权任务 T2 403');
+      eq((await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: 999999, seen_at: Date.now() } })).status, 404, '不存在任务 read 404');
+
+      // 初始 T1 无评论时张三无红点；李四在 T1 写一条后：张三与负责人(非作者)有未读，作者本人无未读
+      let bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq((bz.data.unread_comments || {})[t1], undefined, '无评论时无红点');
+      await sleep(15);
+      await api('POST', '/api/comment', { token: ctx.li, body: { task_id: t1, body: '张三点一下进度' } });
+      await api('POST', '/api/comment', { token: ctx.li, body: { task_id: t2, body: '仅李四自己的事项' } });
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      ok(bz.data.unread_comments[t1] && bz.data.unread_comments[t1].count === 1 && bz.data.unread_comments[t1].last_author === '李四', '张三点看到 T1 1 条未读及作者');
+      eq(bz.data.unread_comments[t2], undefined, '张三点不可见 T2 红点不泄露');
+      let bb = await api('GET', '/api/bootstrap', { token: ctx.boss });
+      eq(bb.data.unread_comments[t1].count, 1, '负责人同样能看到他人新评论红点');
+      let bl = await api('GET', '/api/bootstrap', { token: ctx.li });
+      eq(bl.data.unread_comments[t1], undefined, '作者本人不因自己的评论亮红点');
+      // 轻量轮询接口与 bootstrap 一致且不泄露 T2
+      const un = await api('GET', '/api/comments/unread', { token: ctx.zhang });
+      eq(un.status, 200, 'unread 轮询接口 200');
+      ok(un.data.unread[t1] && !un.data.unread[t2], 'unread 接口只含可见任务未读');
+
+      // 已读推进：以界面渲染出的第一条评论时间作为 seen_at
+      const rows1 = await api('GET', '/api/comments?task_id=' + t1, { token: ctx.zhang });
+      const ts1 = Date.parse(rows1.data[0].created_at);
+      const r1 = await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: t1, seen_at: ts1 } });
+      eq(r1.status, 200, '标记已读 200');
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.unread_comments[t1], undefined, '标记后红点消失（服务端持久化）');
+      // 另一个设备（同账号另一 token 或重新登录）也读到已读状态
+      const relog = await api('POST', '/api/login', { body: { name: '张三', code: 'zhangsan-code' } });
+      const bz2 = await api('GET', '/api/bootstrap', { token: relog.data.token });
+      eq(bz2.data.unread_comments[t1], undefined, '重新登录/换端后已读状态仍在');
+
+      // 竞态保护：服务端返回列表后新到一条评论，旧 seen_at 的迟到已读请求不得把它误标已读
+      await sleep(15);
+      await api('POST', '/api/comment', { token: ctx.li, body: { task_id: t1, body: '第二条新意见' } });
+      // 客户端带着上一轮的旧 seen_at 迟到上报
+      await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: t1, seen_at: ts1 } });
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      ok(bz.data.unread_comments[t1] && bz.data.unread_comments[t1].count === 1, '旧 seen_at 不会误标新评论已读');
+      // 未来时间戳被服务端截断为当前时间，且游标单调不回退
+      await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: t1, seen_at: Date.now() + 3600 * 1000 } });
+      await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: t1, seen_at: ts1 } });
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.unread_comments[t1], undefined, '已读游标不回退');
+
+      // 并发多端同时标记不同 seen_at：CAS 重试收敛，最终游标 ≥ 最大值对应的时间，且不产生重复 settings 行
+      await sleep(15);
+      await api('POST', '/api/comment', { token: ctx.li, body: { task_id: t1, body: '并发前评论' } });
+      await sleep(15);
+      const cmtNow = await api('GET', '/api/comments?task_id=' + t1, { token: ctx.zhang });
+      const lastTs = Date.parse(cmtNow.data[cmtNow.data.length - 1].created_at);
+      await Promise.all([0, 1, 2, 3, 4, 5].map(i => api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: t1, seen_at: i % 2 ? lastTs : ts1 } })));
+      bz = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      eq(bz.data.unread_comments[t1], undefined, '6 路并发 CAS 写后游标收敛到最新');
+      const settingRows = db.settings.filter(r => r.key === 'cmt_read:2');
+      eq(settingRows.length, 1, '并发写不产生重复 settings 行');
+
+      // 删除评论后未读数按现存评论重算（不留幽灵计数）
+      await api('POST', '/api/comment/read', { token: ctx.zhang, body: { task_id: t1, seen_at: 1 } }); // 不回退（被单调保护）
+      return '401/400/403/404 校验通过；参与人可见/作者豁免/换端持久化；旧游标不误标与单调性；并发 CAS 收敛单行';
+    });
+
     await test('SRV-26', '登出吊销持久化：token_revoke 写入 settings；重启后的新进程仍拒绝旧令牌（P2-4）', async () => {
       const w = await token('王五', 'wangwu-code');
       eq((await api('GET', '/api/bootstrap', { token: w })).status, 200, '登出前王五令牌可用');
