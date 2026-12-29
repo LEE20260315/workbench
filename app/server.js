@@ -331,6 +331,12 @@ async function isTaskOwner(v, taskId) {
   const tm = await getRows('task_members', `task_id=eq.${+taskId}`);
   return tm.some(x => x.is_owner === true && +x.member_id === +v.m);
 }
+// 完整任务编辑权限：负责人可编辑全部任务，普通成员仅可编辑自己主办的任务。
+async function canEditTask(v, taskId) {
+  if (!v) return false;
+  if (v.role === 'boss') return true;
+  return isTaskOwner(v, taskId);
+}
 // 把某任务仍待审的完结申请统一置为 status（approved/withdrawn/invalid），备注 note。
 async function closePendingComplete(taskId, status, note, by, exceptId) {
   for (const a of (await getApprovals())) {
@@ -397,7 +403,7 @@ function buildDraft(b, v) {
   const collaborators = (Array.isArray(b.collaborators) ? b.collaborators : []).map(Number).filter(x => x && !owners.includes(x));
   const nodes = (Array.isArray(b.nodes) ? b.nodes : [])
     .filter(n => n && n.name && String(n.name).trim())
-    .map(n => ({ name: String(n.name).trim(), member_id: +n.member_id || owners[0] || null, due_date: n.due_date || b.due_date || null }));
+    .map(n => ({ name: String(n.name).trim(), member_id: +n.member_id || owners[0] || null, due_date: n.due_date || null }));
   const links = (Array.isArray(b.links) ? b.links : [])
     .map(x => ({ name: String((x && x.name) || '').slice(0, 80), url: String((x && x.url) || '').trim().slice(0, 500) }))
     .filter(x => x.url && /^https?:\/\//i.test(x.url));
@@ -881,29 +887,29 @@ const server = http.createServer(async (req, res) => {
     if (!v) return json(res, 401, { error: '未登录' });
     const isBoss = v.role === 'boss';
 
-    // 编辑软锁：只有负责人会进入完整任务编辑；主办人改优先级由 priority 接口内部短锁保护。
+    // 编辑软锁：负责人或任务主办人可进入完整任务编辑；其他人仍只读。
     if (req.method === 'POST' && p === '/api/task/lock') {
-      if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
       const b = await readBody(req); const id = +b.task_id;
       if (!id) return json(res, 400, { error: '缺少任务 id' });
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      if (!(await canEditTask(v, id))) return json(res, 403, { error: '仅负责人或任务主办人可编辑任务' });
       const got = await acquireTaskLock(v, id);
       if (!got.ok) return json(res, 423, { error: '该任务正在被 ' + ((got.lock && got.lock.holder_name) || '其他成员') + ' 编辑，请稍后再试', code: 'LOCKED', lock: lockSummary(got.lock) });
       return json(res, 200, { ok: true, token: got.lock.token, lock: lockSummary(got.lock), expires_at: +got.lock.expires_at });
     }
     if (req.method === 'POST' && p === '/api/task/lock/heartbeat') {
-      if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
       const b = await readBody(req); const id = +b.task_id; const token = String(b.token || '');
       if (!id || !token) return json(res, 400, { error: '缺少任务 id 或锁 token' });
+      if (!(await canEditTask(v, id))) return json(res, 403, { error: '仅负责人或任务主办人可编辑任务' });
       const got = await heartbeatTaskLock(v, id, token);
       if (!got.ok) return json(res, 409, { error: '编辑权已失效（超时或已被负责人释放），请关闭后重新打开任务', code: 'LOCK_LOST' });
       return json(res, 200, { ok: true, lock: lockSummary(got.lock), expires_at: +got.lock.expires_at });
     }
     if (req.method === 'POST' && p === '/api/task/lock/release') {
-      if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
       const b = await readBody(req); const id = +b.task_id; const token = String(b.token || '');
       if (!id || !token) return json(res, 400, { error: '缺少任务 id 或锁 token' });
+      if (!(await canEditTask(v, id))) return json(res, 403, { error: '仅负责人或任务主办人可编辑任务' });
       await releaseTaskLock(id, token);
       return json(res, 200, { ok: true });
     }
@@ -1013,10 +1019,10 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === 'POST' && p === '/api/task/update') {
-      if (!isBoss) return json(res, 403, { error: '仅负责人可编辑任务' });
       const b = await readBody(req); const id = +b.id; if (!id) return json(res, 400, { error: '缺少任务 id' });
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
+      if (!(await canEditTask(v, id))) return json(res, 403, { error: '仅负责人或任务主办人可编辑任务' });
       if (b.priority && !PRIORITIES.includes(b.priority)) return json(res, 400, { error: '优先级只能是高/中/低' });
       const lk = await beginTaskWrite(v, id, b.lock_token);
       if (lk.error) return json(res, lk.error.status, lk.error.body);
@@ -1028,16 +1034,29 @@ const server = http.createServer(async (req, res) => {
       if (b.category != null) upd.category = b.category;
       if (b.priority) upd.priority = b.priority;
       if ('due_date' in b) upd.due_date = b.due_date || null;
-      if (b.status) upd.status = b.status;
+      // 状态：负责人可任意修改；主办人可推进到待开始/进行中/待验收，也可把已完成退回重开；
+      // 直接改为「已完成」时若任务仍涉及他人，须走完结审批（不能借编辑表单绕过）。
+      let deferDone = false;
+      if (b.status) {
+        if (isBoss) upd.status = b.status;
+        else if (b.status === 'done') {
+          if (curTask.status !== 'done') deferDone = true;
+        } else upd.status = b.status;
+      }
       if (upd.status === 'done' && curTask.status !== 'done') upd.completed_at = new Date().toISOString();
       if (upd.status && upd.status !== 'done' && curTask.status === 'done') upd.completed_at = null;
       if (typeof b.description === 'string') upd.description = b.description.trim() || null;
       if (Array.isArray(b.links)) upd.links = b.links.map(x => ({ name: String((x && x.name) || '').slice(0, 80), url: String((x && x.url) || '').trim().slice(0, 500) })).filter(x => x.url && /^https?:\/\//i.test(x.url));
       if (Object.keys(upd).length) await patch('tasks', `id=eq.${id}`, upd);
-      if (upd.status === 'done') await closePendingComplete(id, 'approved', '负责人直接编辑完结', v.n || '');
+      if (upd.status === 'done') await closePendingComplete(id, 'approved', isBoss ? '负责人直接编辑完结' : '主办人直接编辑完结', v.n || '');
       if (Array.isArray(b.owners) || Array.isArray(b.collaborators)) {
-        const owners = (b.owners || []).map(Number).filter(Boolean);
-        const collab = (b.collaborators || []).map(Number).filter(x => !owners.includes(x));
+        const owners = Array.isArray(b.owners)
+          ? b.owners.map(Number).filter(Boolean)
+          : (await getRows('task_members', `task_id=eq.${id}&is_owner=eq.true&select=member_id`)).map(x => +x.member_id);
+        const curCollab = Array.isArray(b.collaborators)
+          ? b.collaborators.map(Number).filter(Boolean)
+          : (await getRows('task_members', `task_id=eq.${id}&is_owner=eq.false&select=member_id`)).map(x => +x.member_id);
+        const collab = curCollab.filter(x => !owners.includes(x));
         await del('task_members', `task_id=eq.${id}`);
         const rows = [...owners.map(m => ({ task_id: id, member_id: m, is_owner: true })), ...collab.map(m => ({ task_id: id, member_id: m, is_owner: false }))];
         if (rows.length) await post('task_members', rows, { prefer: 'resolution=merge-duplicates' });
@@ -1065,9 +1084,30 @@ const server = http.createServer(async (req, res) => {
           else await post('nodes', [{ task_id: id, name: n.name.trim(), member_id: n.member_id || null, due_date: n.due_date || null, done: false, assigned_at: nowIso, assigned_by: +v.m }]);
         }
       }
-      logActivity(id, +v.m, v.n, '编辑任务');
+      let pending = null;
+      if (deferDone) {
+        const mine = await assemble();
+        const t = mine.tasks.find(x => +x.id === id);
+        if (t && taskSolo(t, +v.m)) {
+          await patch('tasks', `id=eq.${id}`, { status: 'done', completed_at: new Date().toISOString() });
+          await closePendingComplete(id, 'approved', '任务已由主办人直接完结', v.n || '');
+          logActivity(id, +v.m, v.n, '编辑任务并完结');
+        } else if (t) {
+          const dup = (await getApprovals()).find(a => a.kind === 'complete' && a.status === 'pending' && +a.task_id === id);
+          if (dup) pending = { kind: 'complete', approval_id: dup.id, dup: true };
+          else {
+            const a = await createTaskApproval(v, 'complete', t);
+            pending = { kind: 'complete', approval_id: a.id };
+          }
+          logActivity(id, +v.m, v.n, '编辑任务；提交完结申请（待负责人审批）');
+        } else {
+          logActivity(id, +v.m, v.n, '编辑任务');
+        }
+      } else {
+        logActivity(id, +v.m, v.n, '编辑任务');
+      }
       saved = true;
-      return json(res, 200, { ok: true });
+      return json(res, 200, Object.assign({ ok: true }, pending ? { pending: true, kind: pending.kind, approval_id: pending.approval_id, dup: !!pending.dup } : {}));
       } finally {
         if (saved || !lk.external) await lk.release();
       }

@@ -675,8 +675,8 @@ def main():
                 arch_task = dp.locator("#app .arch-body .task", has_text=TAG + "_归档验证").first
                 shown = arch_task.is_visible()
                 node = arch_task.locator(".node.done", has_text="归档节点").first
-                styles = node.evaluate("el => { const s=[...el.querySelectorAll(':scope > span')]; return { n: s.length, deco: s.map(x=>getComputedStyle(x).textDecorationLine), texts: s.map(x=>x.textContent.trim()) }; }")
-                name_not_struck = len(styles["deco"]) >= 2 and "line-through" in styles["deco"][0] and "line-through" not in styles["deco"][1]
+                styles = node.evaluate("el => { const nm=el.querySelector('.node-name'); const tg=el.querySelector('.node-l2 .tag'); return { n: el.querySelectorAll('.node-name').length, nameDeco: nm?getComputedStyle(nm).textDecorationLine:'', tagDeco: tg?getComputedStyle(tg).textDecorationLine:'', texts: [...el.querySelectorAll('.node-name,.node-l2 .tag')].map(x=>x.textContent.trim()) }; }")
+                name_not_struck = styles["n"] == 1 and styles["nameDeco"] == "line-through" and styles["tagDeco"] != "line-through"
                 overdue_pills = [x for x in arch_task.locator(".pill").all_inner_texts() if "逾期" in x]
                 no_overdue = len(overdue_pills) == 0
                 hd.click()
@@ -1614,6 +1614,284 @@ def main():
                 import traceback; traceback.print_exc()
                 record("UI-48", "视图切换动效", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
 
+            # UI-49：V1.12 日期展示与状态口径（普通/已完成/无日期节点与任务、人员卡真实状态、时区、相关筛选文案、新节点预填）
+            ui49_ids = []
+            try:
+                bt49 = api_login(BASE, "负责人", "boss-code")
+                wt49 = api_login(BASE, "王五", "wangwu-code")
+                day49 = datetime.now(timezone(timedelta(hours=8))).date()
+                d10 = (day49 + timedelta(days=10)).isoformat()
+                d0 = day49.isoformat()
+                dp3 = (day49 - timedelta(days=3)).isoformat()
+                dp2 = (day49 - timedelta(days=2)).isoformat()
+
+                def mk49(title, body):
+                    payload = dict({"title": title}, **body)
+                    st, js = api(BASE, "/api/task/add", payload, token=bt49)
+                    tid = js.get("task_id") if isinstance(js, dict) else None
+                    if tid:
+                        ui49_ids.append(tid)
+                    return st, tid
+
+                _, idA = mk49("日期展示_远期任务", {"owners": [4], "due_date": d10, "nodes": [
+                    {"name": "远期显式节点", "member_id": 4, "due_date": d10},
+                    {"name": "未填日期节点", "member_id": 4}]})
+                _, idB = mk49("日期展示_已完成", {"owners": [2], "due_date": dp3, "nodes": [
+                    {"name": "已完成节点", "member_id": 2, "due_date": dp3}]})
+                boot49 = api(BASE, "/api/bootstrap", None, token=bt49)[1]
+                nodeB49 = next((n for t in boot49.get("tasks", []) if t.get("id") == idB for n in t.get("nodes", [])), {})
+                api(BASE, "/api/node/toggle", {"id": nodeB49.get("id"), "done": True}, token=bt49)
+                _, idC = mk49("日期展示_完结审核中", {"owners": [4], "collaborators": [3], "due_date": dp2, "nodes": [
+                    {"name": "收尾逾期节点", "member_id": 4, "due_date": dp2}]})
+                api(BASE, "/api/task/status", {"id": idC, "status": "done"}, token=wt49)
+                _, idP = mk49("日期展示_今天任务", {"owners": [5], "due_date": d0, "nodes": [
+                    {"name": "今日节点", "member_id": 5, "due_date": d0}]})
+                _, idQ = mk49("日期展示_进行中任务", {"owners": [5], "due_date": d10, "nodes": [
+                    {"name": "进行节点", "member_id": 5, "due_date": d10}]})
+                api(BASE, "/api/task/status", {"id": idQ, "status": "doing"}, token=bt49)
+                _, idE = mk49("日期展示_无截止任务", {"owners": [5], "nodes": [
+                    {"name": "无期节点", "member_id": 5}]})
+                boot49b = api(BASE, "/api/bootstrap", None, token=bt49)[1]
+                tmap49 = {t["id"]: t for t in boot49b.get("tasks", [])}
+                tree_ok = (all(tmap49.get(x) for x in (idA, idB, idC, idP, idQ, idE))
+                           and tmap49[idB]["status"] == "done"
+                           and any(n["id"] == nodeB49.get("id") and n["done"] for n in tmap49[idB]["nodes"])
+                           and bool(tmap49[idC].get("closing"))
+                           and tmap49[idQ]["status"] == "doing")
+
+                c49 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                          accept_downloads=True, reduced_motion="reduce")
+                p49 = c49.new_page(); attach(p49, "v112-date-desktop")
+                p49.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p49.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p49, "负责人", "boss-code")
+                wait_app(p49, "负责人视图")
+                close_setup_if_open(p49, "负责人-49")
+                p49.wait_for_timeout(250)
+
+                label_ok = p49.evaluate("""() => { const o=document.getElementById('fOwner');
+                    return !!o && [...o.options].some(x=>x.textContent==='全部相关人员') && ![...o.options].some(x=>x.textContent==='全部负责人'); }""")
+                tz_ok = p49.evaluate("""() => localDate('2026-12-24T17:30:00Z')==='2026-12-25' && localDateTime('2026-12-24T17:30:00Z')==='2026-12-25 01:30'""")
+
+                click_view(p49, "board")
+                p49.wait_for_selector('#app .task[data-task="%s"]' % idA, timeout=10000)
+                p49.locator('.colhd[data-col="done"]').click()
+                p49.wait_for_timeout(320)
+                for tid in (idA, idB, idC, idE):
+                    wrap_cls = p49.evaluate("""(tid) => { const t=document.querySelector('#app .task[data-task="'+tid+'"]'); return t?(t.querySelector('.nodes-wrap')||{}).className||'':''; }""", tid)
+                    if "collapsed" in wrap_cls:
+                        p49.locator('.foldbtn[data-node-task="%s"]' % tid).first.click()
+                        p49.wait_for_timeout(120)
+                board49 = p49.evaluate("""(ids) => {
+                    const grab = id => { const task=document.querySelector('#app .task[data-task="'+id+'"]'); if(!task) return null;
+                        const meta=task.querySelector('.task-meta');
+                        return {
+                            meta: meta?meta.innerText.replace(/\\s+/g,' ').trim():'',
+                            due: meta&&meta.querySelector('.tm-due')?meta.querySelector('.tm-due').innerText.trim():'',
+                            done: meta&&meta.querySelector('.tm-done')?meta.querySelector('.tm-done').innerText.trim():'',
+                            nodes: [...task.querySelectorAll('.node')].map(n=>({
+                                name:((n.querySelector('.node-name')||{}).textContent||'').trim(),
+                                date:((n.querySelector('.node-date')||{}).textContent||'').trim(),
+                                doneAt:((n.querySelector('.node-done-at')||{}).textContent||'').trim(),
+                                pills:[...n.querySelectorAll('.pill')].map(x=>x.textContent.trim())
+                            }))
+                        };
+                    };
+                    return {A:grab(ids.A), B:grab(ids.B), C:grab(ids.C), E:grab(ids.E)};
+                }""", {"A": idA, "B": idB, "C": idC, "E": idE})
+                B49, C49, A49, E49 = board49["B"], board49["C"], board49["A"], board49["E"]
+                board_ok = (bool(A49) and bool(B49) and bool(C49) and bool(E49)
+                            and A49["due"] == f"截止 {d10}" and not A49["done"]
+                            and any(n["name"] == "远期显式节点" and n["date"] == f"截止 {d10}" and not n["pills"] for n in A49["nodes"])
+                            and any(n["name"] == "未填日期节点" and n["date"] == "未设截止" for n in A49["nodes"])
+                            and B49["due"] == f"截止 {dp3}" and B49["done"].startswith("完成于 ")
+                            and any(n["name"] == "已完成节点" and n["date"] == f"截止 {dp3}" and n["doneAt"].startswith("完成 ") and not n["pills"] for n in B49["nodes"])
+                            and C49["due"] == f"截止 {dp2}" and any(n["name"] == "收尾逾期节点" and n["date"] == f"截止 {dp2}" and not n["pills"] for n in C49["nodes"])
+                            and E49["due"] == "未设截止" and any(n["name"] == "无期节点" and n["date"] == "未设截止" for n in E49["nodes"]))
+
+                # 详情弹窗：节点日期与「未设截止」、创建于按本地时区
+                p49.locator('#app .task[data-task="%s"] .tt.clkrow' % idA).click()
+                p49.wait_for_selector("#mDetail.on", timeout=10000)
+                p49.wait_for_timeout(200)
+                detail49 = p49.evaluate("""() => { const box=document.querySelector('#mDetail');
+                    return { dates:[...box.querySelectorAll('.node .node-date')].map(x=>x.textContent.trim()),
+                             pills:[...box.querySelectorAll('.node .pill')].map(x=>x.textContent.trim()),
+                             cells:Object.fromEntries([...box.querySelectorAll('.dgrid > div')].map(d=>[d.querySelector('span').textContent.trim(), d.querySelector('b').textContent.trim()])) }; }""")
+                detail_ok = (f"截止 {d10}" in detail49["dates"] and "未设截止" in detail49["dates"]
+                             and detail49["pills"] == [] and detail49["cells"].get("截止日期") == d10)
+                p49.evaluate("""(id) => { const t=DATA.tasks.find(x=>x.id===id); t.__origCreated=t.created_at; t.created_at='2026-12-24T17:30:00Z'; openDetail(id); }""", idA)
+                p49.wait_for_timeout(260)
+                created_text = p49.evaluate("""() => { const d=[...document.querySelectorAll('#mDetail .dgrid > div')].find(x=>x.querySelector('span').textContent.trim()==='创建于'); return d?d.querySelector('b').textContent.trim():''; }""")
+                p49.evaluate("""(id) => { const t=DATA.tasks.find(x=>x.id===id); if(t&&t.__origCreated){ t.created_at=t.__origCreated; delete t.__origCreated; } closeBox('mDetail'); }""", idA)
+                p49.wait_for_timeout(260)
+                created_ok = created_text == "2026-12-25"
+
+                # CSV 导出「创建」列同样按本地时区
+                csv_ok = False
+                try:
+                    with p49.expect_download(timeout=15000) as dl49:
+                        p49.evaluate("""(id) => { const t=DATA.tasks.find(x=>x.id===id); const o=t.created_at; t.created_at='2026-12-24T17:30:00Z'; try { exportCSV(); } finally { t.created_at=o; } }""", idA)
+                    dl49_path = dl49.value.path()
+                    rows49 = list(csv.reader(io.StringIO(Path(dl49_path).read_text(encoding="utf-8-sig"))))
+                    rowA49 = next((r for r in rows49 if len(r) > 5 and r[1] == "日期展示_远期任务"), None)
+                    csv_ok = rowA49 is not None and rowA49[-1] == "2026-12-25"
+                except Exception as e:  # noqa: BLE001
+                    csv_ok = False
+                    created_text += f" csv_err={type(e).__name__}:{str(e)[:100]}"
+
+                # 人员视图 · 紧凑卡墙：真实状态胶囊 + 截止日期（含相对胶囊）；closing 任务逾期不计入个人卡
+                click_view(p49, "people")
+                p49.wait_for_selector('#app .pw-card[data-people-card="4"]', timeout=10000)
+                p49.wait_for_timeout(150)
+                wall49 = p49.evaluate("""() => {
+                    const grab = id => { const c=document.querySelector('#app .pw-card[data-people-card="'+id+'"]'); if(!c) return null;
+                        const stats={}; c.querySelectorAll('.pw-stats > div').forEach(d=>stats[d.querySelector('span').textContent.trim()]=d.querySelector('b').textContent.trim());
+                        return { stats, urg:[...c.querySelectorAll('.pw-urg')].map(u=>({
+                            pill:(u.querySelector('.pill')||{}).textContent||'', title:(u.querySelector('.pw-urg-title')||{}).textContent||'',
+                            due:(u.querySelector('.pw-urg-due')||{}).textContent||'', tag:(u.querySelector('.pw-urg-tag')||{}).textContent||'' })) };
+                    };
+                    return {w:grab(4), z:grab(5)};
+                }""")
+                W49, Z49 = wall49["w"], wall49["z"]
+                wall_ok = bool(W49) and bool(Z49) and W49["stats"].get("逾期") == "0"
+                if wall_ok:
+                    w_by = {u["title"]: u for u in W49["urg"]}
+                    z_by = {u["title"]: u for u in Z49["urg"]}
+                    wall_ok = (w_by.get("日期展示_完结审核中", {}).get("pill") == "待开始"
+                               and w_by["日期展示_完结审核中"]["due"] == f"截止 {dp2}" and not w_by["日期展示_完结审核中"]["tag"]
+                               and w_by.get("日期展示_远期任务", {}).get("pill") == "待开始"
+                               and w_by["日期展示_远期任务"]["due"] == f"截止 {d10}" and not w_by["日期展示_远期任务"]["tag"]
+                               and z_by.get("日期展示_今天任务", {}).get("pill") == "待开始"
+                               and z_by["日期展示_今天任务"]["due"] == f"截止 {d0}" and z_by["日期展示_今天任务"]["tag"] == "今天"
+                               and z_by.get("日期展示_进行中任务", {}).get("pill") == "进行中"
+                               and z_by["日期展示_进行中任务"]["due"] == f"截止 {d10}" and not z_by["日期展示_进行中任务"]["tag"])
+
+                # 推进到待验收后人员视图状态同步，全明细卡补真实状态
+                api(BASE, "/api/task/status", {"id": idQ, "status": "review"}, token=bt49)
+                p49.evaluate("() => load(true)")
+                p49.wait_for_function("(id) => { const t=DATA.tasks.find(x=>x.id===id); return t && t.status==='review'; }", arg=idQ, timeout=10000)
+                p49.wait_for_selector('#app .pw-card[data-people-card="5"]', timeout=10000)
+                p49.wait_for_timeout(150)
+                q_pill = p49.evaluate("""() => { const c=document.querySelector('#app .pw-card[data-people-card="5"]'); if(!c) return '';
+                    const u=[...c.querySelectorAll('.pw-urg')].find(x=>(x.querySelector('.pw-urg-title')||{}).textContent==='日期展示_进行中任务'); return u?(u.querySelector('.pill')||{}).textContent:''; }""")
+                p49.locator("#app .pw-seg button", has_text="全明细视图").click()
+                p49.wait_for_selector('#app [data-people-full="5"]', timeout=10000)
+                full49 = p49.evaluate("""(ids) => {
+                    const grab=(mid,tid)=>{ const card=document.querySelector('#app [data-people-full="'+mid+'"]'); if(!card) return null;
+                        const task=card.querySelector('.task[data-task="'+tid+'"]'); if(!task) return null;
+                        return { pills:[...task.querySelectorAll('.tt-tags .pill')].map(x=>x.textContent.trim()),
+                                 due:(task.querySelector('.task-meta .tm-due')||{}).textContent||'',
+                                 nodes:[...task.querySelectorAll('.node .node-date')].map(x=>x.textContent.trim()) }; };
+                    return {Q:grab(5,ids.Q), P:grab(5,ids.P), C:grab(4,ids.C), A:grab(4,ids.A), E:grab(5,ids.E)};
+                }""", {"Q": idQ, "P": idP, "C": idC, "A": idA, "E": idE})
+                full_ok = (q_pill == "待验收"
+                           and bool(full49["Q"]) and "待验收" in full49["Q"]["pills"] and full49["Q"]["due"] == f"截止 {d10}"
+                           and bool(full49["P"]) and "待开始" in full49["P"]["pills"] and full49["P"]["due"] == f"截止 {d0}"
+                           and f"截止 {d0}" in full49["P"]["nodes"]
+                           and bool(full49["C"]) and "待开始" in full49["C"]["pills"] and full49["C"]["due"] == f"截止 {dp2}"
+                           and bool(full49["A"]) and "待开始" in full49["A"]["pills"] and full49["A"]["due"] == f"截止 {d10}"
+                           and bool(full49["E"]) and full49["E"]["due"] == "未设截止" and "未设截止" in full49["E"]["nodes"])
+
+                # 管理页 meta：普通/已完成日期与「未设截止」统一
+                click_view(p49, "admin")
+                p49.wait_for_selector('#app .atask[data-task="%s"]' % idA, timeout=10000)
+                p49.locator("#btnAdminDone").click()
+                p49.wait_for_selector('#app .atask[data-task="%s"]' % idB, timeout=10000)
+                admin49 = p49.evaluate("""(ids) => { const get=id=>{const c=document.querySelector('#app .atask[data-task="'+id+'"]');return c?(c.querySelector('.a-meta')||{}).innerText.replace(/\\s+/g,' ').trim():''};
+                    return {A:get(ids.A), B:get(ids.B), E:get(ids.E)}; }""", {"A": idA, "B": idB, "E": idE})
+                admin_ok = (f"截止 {d10}" in admin49["A"] and f"截止 {dp3}" in admin49["B"] and "完成 " in admin49["B"] and "未设截止" in admin49["E"])
+
+                # 发起任务新增节点：前端预填当前任务截止日（可见、可改、可清空）
+                p49.evaluate("() => openTask()")
+                p49.wait_for_selector("#mTask.on", timeout=8000)
+                p49.wait_for_timeout(150)
+                p49.locator('#mTask button[onclick="addNode()"]').click()
+                p49.wait_for_timeout(100)
+                pre1 = p49.evaluate("""() => { const d=document.getElementById('t_due').value; const r=[...document.querySelectorAll('#tNodes .nrow')].pop(); return {d, nd:r?r.querySelector('.ndue').value:''}; }""")
+                p49.locator("#t_due").fill(d10)
+                p49.locator('#mTask button[onclick="addNode()"]').click()
+                p49.wait_for_timeout(100)
+                pre2 = p49.evaluate("""() => { const d=document.getElementById('t_due').value; const r=[...document.querySelectorAll('#tNodes .nrow')].pop(); return {d, nd:r?r.querySelector('.ndue').value:''}; }""")
+                prefill_ok = bool(pre1["d"]) and pre1["nd"] == pre1["d"] and pre2["nd"] == d10
+                p49.evaluate("() => closeBox('mTask')")
+                p49.wait_for_timeout(220)
+
+                ok49 = tree_ok and label_ok and tz_ok and board_ok and detail_ok and created_ok and csv_ok and wall_ok and full_ok and admin_ok and prefill_ok
+                record("UI-49", "日期展示统一：节点/任务普通与已完成日期、未设截止、详情与CSV本地日期、人员卡真实状态与closing逾期口径、筛选文案、新节点预填",
+                       ok49, f"tree={tree_ok} label={label_ok} tz={tz_ok} board={board_ok} detail={detail_ok} created={created_ok}({created_text}) csv={csv_ok} wall={wall_ok} full={full_ok} admin={admin_ok} prefill={prefill_ok}({pre1},{pre2}) B={B49} C={C49} A={A49} E={E49} wall49={wall49} full49={full49} admin49={admin49}", "high")
+                c49.close()
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-49", "日期展示统一与状态/时区口径", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+            finally:
+                try:
+                    bt49c = api_login(BASE, "负责人", "boss-code")
+                    for tid in ui49_ids:
+                        api(BASE, "/api/task/delete", {"id": tid}, token=bt49c)
+                except Exception:
+                    pass
+
+            # UI-50：详情内调整优先级 / 推进状态后保持滚动位置与焦点（390/360 真触屏）
+            id50 = None
+            try:
+                bt50 = api_login(BASE, "负责人", "boss-code")
+                day50 = datetime.now(timezone(timedelta(hours=8))).date()
+                d10b = (day50 + timedelta(days=10)).isoformat()
+                nodes50 = [{"name": f"日期核对节点{i:02d}", "member_id": 1, "due_date": d10b if i % 2 == 0 else None} for i in range(1, 19)]
+                st50, js50 = api(BASE, "/api/task/add", {"title": "日期展示_状态保持测试", "owners": [1], "due_date": d10b,
+                                                         "description": "用于移动端详情滚动与焦点保持的门禁任务。", "nodes": nodes50}, token=bt50)
+                id50 = js50.get("task_id") if isinstance(js50, dict) else None
+                ok50 = bool(id50)
+                det50 = ""
+                for mw in (390, 360):
+                    c50 = browser.new_context(viewport={"width": mw, "height": 844}, is_mobile=True, has_touch=True,
+                                              locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                    p50 = c50.new_page(); attach(p50, f"v112-detail-{mw}")
+                    p50.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                    p50.wait_for_selector("#login", state="visible", timeout=30000)
+                    login_ui(p50, "负责人", "boss-code")
+                    wait_app(p50, "负责人视图")
+                    close_setup_if_open(p50, f"负责人-50-{mw}")
+                    p50.evaluate("(id) => openDetail(id)", id50)
+                    p50.wait_for_selector("#mDetail.on", timeout=10000)
+                    p50.wait_for_timeout(300)
+                    b_pri = p50.evaluate("""(id) => { const b=document.querySelector('#mDetail .box-bd');
+                        const before={scrollable:b.scrollHeight>b.clientHeight+120, max:Math.round(b.scrollHeight-b.clientHeight)};
+                        b.scrollTop=Math.min(260, Math.max(120, b.scrollHeight-b.clientHeight-40));
+                        before.st=Math.round(b.scrollTop); before.pri=(DATA.tasks.find(x=>x.id===id)||{}).priority||'中';
+                        window.__qa50scrollable=before.scrollable; return before; }""", id50)
+                    target_pri = "低" if b_pri["pri"] == "高" else "高"
+                    p50.evaluate("(pri) => document.querySelector('#mDetail .pri-opt[data-pri=\"'+pri+'\"]').click()", target_pri)
+                    p50.wait_for_function("([id,pri]) => { const t=DATA.tasks.find(x=>x.id===id); const btn=document.querySelector('#mDetail .pri-opt[data-pri=\"'+pri+'\"]'); return t && t.priority===pri && !PRIORITY_BUSY && btn && btn.getAttribute('aria-pressed')==='true' && document.activeElement===btn; }", arg=[id50, target_pri], timeout=12000)
+                    a_pri = p50.evaluate("""() => { const b=document.querySelector('#mDetail .box-bd'); const a=document.activeElement;
+                        return {st:Math.round(b.scrollTop), focusPri:!!(a&&a.classList&&a.classList.contains('pri-opt')), pri:a&&a.dataset?a.dataset.pri:null, txt:a?a.textContent.trim():''}; }""")
+                    pri_ok = bool(b_pri["scrollable"]) and abs(a_pri["st"] - b_pri["st"]) <= 4 and a_pri["focusPri"] and a_pri["pri"] == target_pri
+
+                    b_adv = p50.evaluate("""() => { const b=document.querySelector('#mDetail .box-bd');
+                        b.scrollTop=Math.min(220, Math.max(100, b.scrollHeight-b.clientHeight-50));
+                        return {st:Math.round(b.scrollTop), status:(DATA.tasks.find(x=>x.id===%d)||{}).status}; }""" % id50)
+                    p50.evaluate("() => document.querySelector('#mDetail .box-ft button.pri').click()")
+                    p50.wait_for_function("(id) => { const t=DATA.tasks.find(x=>x.id===id); const b=document.querySelector('#mDetail .box-ft button.pri'); return t && t.status==='doing' && b && document.activeElement===b; }", arg=id50, timeout=12000)
+                    a_adv = p50.evaluate("""() => { const b=document.querySelector('#mDetail .box-bd'); const a=document.activeElement;
+                        return {st:Math.round(b.scrollTop), focusPri:!!(a&&a.classList&&a.classList.contains('pri')), txt:a?a.textContent.trim():''}; }""")
+                    adv_ok = b_adv["status"] == "todo" and abs(a_adv["st"] - b_adv["st"]) <= 4 and a_adv["focusPri"] and "待验收" in a_adv["txt"]
+                    ok50 = ok50 and pri_ok and adv_ok
+                    det50 += f" [{mw}] pri={b_pri}->{a_pri} ok={pri_ok}; adv={b_adv}->{a_adv} ok={adv_ok};"
+                    c50.close()
+                    # 重新建一个 todo 任务给下一档宽度复用前无需重置（350 仅跑一次；360 前把状态改回 todo）
+                    if mw == 390:
+                        api(BASE, "/api/task/status", {"id": id50, "status": "todo"}, token=bt50)
+                record("UI-50", "手机详情弹窗内调整优先级 / 推进状态后滚动位置保持、焦点回到对应按钮（不跳顶）", ok50, det50, "high")
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-50", "手机详情弹窗调整优先级/推进状态后滚动与焦点保持", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+            finally:
+                try:
+                    if id50:
+                        api(BASE, "/api/task/delete", {"id": id50}, token=api_login(BASE, "负责人", "boss-code"))
+                except Exception:
+                    pass
+
             # MOB-08~13：V1.11 手机几何与交互门禁（360/390 两档、真触屏、no-preference 动效）
             try:
                 for mw in (390, 360):
@@ -1750,6 +2028,52 @@ def main():
                     record(f"MOB-13-{mw}", f"{mw}px 切视图只留一层轻量淡入、无子元素叠加位移动画，reduce 下完全无动画",
                            no_double and reduce_anim["app"] == "none" and all(x == "none" for x in reduce_anim["kids"]),
                            f"anim={anim} anim2={anim2} reduce={reduce_anim}", "medium")
+
+                    # MOB-14：V1.13 弹层叠放顺序——成员卡片内点事项，详情必须盖在卡片之上（修复"点了没反应"）；
+                    #        关闭详情后成员卡片仍在；顶栏审批入口手机端为纯文字标签（无孤立 emoji）
+                    vp.locator("#bottomnav .bn[data-v='people']").tap()
+                    vp.wait_for_timeout(300)
+                    tapped = False
+                    for _c in range(6):
+                        cards = vp.locator("#app .pw-card .pw-bodybtn")
+                        if _c >= cards.count():
+                            break
+                        cards.nth(_c).tap()
+                        vp.wait_for_selector("#mMember.on", state="visible", timeout=8000)
+                        vp.wait_for_timeout(250)
+                        if vp.locator("#mMember .task .tt.clkrow").count() > 0:
+                            tapped = True
+                            break
+                        vp.locator("#mMember .close").tap()
+                        vp.wait_for_function("() => !document.getElementById('mMember').classList.contains('on')", timeout=8000)
+                    stack_ok = False
+                    stack_info = {"tapped": tapped}
+                    if tapped:
+                        vp.locator("#mMember .task .tt.clkrow").first.tap()
+                        vp.wait_for_selector("#mDetail.on", state="visible", timeout=8000)
+                        vp.wait_for_timeout(300)
+                        stack_info = vp.evaluate("""() => {
+                          const md=document.getElementById('mDetail'),mm=document.getElementById('mMember');
+                          const zmd=+getComputedStyle(md).zIndex,zmm=+getComputedStyle(mm).zIndex;
+                          const h=document.getElementById('detailTitle').getBoundingClientRect();
+                          const hit=document.elementFromPoint(h.left+h.width/2,h.top+h.height/2);
+                          const btn=document.getElementById('btnAppr');
+                          const ls=btn?btn.querySelector('.lbl-s'):null;
+                          return {zmd,zmm,front:!!hit&&!!(hit.closest&&hit.closest('#mDetail')),
+                                  lbl:(ls?ls.textContent.trim():''),lblVis:!!(ls&&ls.getClientRects().length),
+                                  emojiOnly:!!(ls&&/\\p{Extended_Pictographic}/u.test(ls.textContent))};
+                        }""")
+                        stack_ok = (stack_info["zmd"] > stack_info["zmm"] and stack_info["front"]
+                                    and stack_info["lbl"] and not stack_info["emojiOnly"])
+                        vp.keyboard.press("Escape")
+                        vp.wait_for_function("() => !document.getElementById('mDetail').classList.contains('on')", timeout=8000)
+                        mm_still = vp.evaluate("() => document.getElementById('mMember').classList.contains('on')")
+                        stack_ok = stack_ok and mm_still
+                        stack_info["mmAfterEsc"] = mm_still
+                        vp.locator("#mMember .close").tap()
+                        vp.wait_for_function("() => !document.getElementById('mMember').classList.contains('on')", timeout=8000)
+                    record(f"MOB-14-{mw}", f"{mw}px 成员卡片内点事项详情盖在上层、Esc 只关详情；审批入口手机短标签为纯文字",
+                           stack_ok, f"stack={stack_info}", "high")
                     vctx.close()
             except Exception as e:  # noqa: BLE001
                 import traceback; traceback.print_exc()

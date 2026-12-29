@@ -457,10 +457,16 @@ async function main() {
       return '张三/李四各自隔离；未读沟通并入待发送；@example.com 被过滤；确认 → 清空 → 重置恢复';
     });
 
-    await test('SRV-09', '成员发起：仅涉本人直接发布；涉他人转审批不落库；管理/编辑/置顶仍 403', async () => {
+    await test('SRV-09', '成员发起：仅涉本人直接发布；涉他人转审批不落库；主办人可编辑本人任务，管理/置顶/编辑他人任务 403', async () => {
       eq((await api('POST', '/api/member/update', { token: ctx.zhang, body: { member_id: 2, email: 'x@test.local' } })).status, 403, '成员改成员');
       eq((await api('POST', '/api/member/add', { token: ctx.zhang, body: { name: '越权同事' } })).status, 403, '成员加人');
-      eq((await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: 1, title: '篡改' } })).status, 403, '成员编辑任务');
+      const ownEdit = await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: 1, title: '任务一' } });
+      eq(ownEdit.status, 200, '主办人可编辑自己主办的任务');
+      eq((await api('POST', '/api/task/update', { token: ctx.li, body: { id: 3, title: '协作人篡改' } })).status, 403, '协作人不能编辑非本人主办的任务');
+      const ownLock = await api('POST', '/api/task/lock', { token: ctx.zhang, body: { task_id: 1 } });
+      eq(ownLock.status, 200, '主办人可获取自己主办任务的编辑锁');
+      if (ownLock.data && ownLock.data.token) await api('POST', '/api/task/lock/release', { token: ctx.zhang, body: { task_id: 1, token: ownLock.data.token } });
+      eq((await api('POST', '/api/task/lock', { token: ctx.li, body: { task_id: 3 } })).status, 403, '协作人不能获取非本人主办任务的编辑锁');
       eq((await api('POST', '/api/task/pin', { token: ctx.zhang, body: { id: 1, pinned: true } })).status, 403, '成员置顶');
       // 1) 只涉本人 → 直接发布
       const solo = await api('POST', '/api/task/add', { token: ctx.zhang, headers: { 'Idempotency-Key': 'qa-solo-add-1' }, body: { title: '张三自助任务', owners: [2], nodes: [{ name: '自己的节点', member_id: 2 }] } });
@@ -623,9 +629,11 @@ async function main() {
       return '并发双请求只新增一条评论';
     });
 
-    await test('SRV-16', '任务编辑（负责人）：标题去首尾空格、优先级更新；普通成员仍被拒', async () => {
+    await test('SRV-16', '任务编辑（负责人）：标题去首尾空格、优先级更新；协作人/非主办成员仍被拒', async () => {
       const r = await api('POST', '/api/task/update', { token: ctx.boss, body: { id: 4, title: '  任务四-已编辑  ', priority: '高' } });
       eq(r.status, 200, '负责人编辑任务四');
+      const denied = await api('POST', '/api/task/update', { token: ctx.li, body: { id: 4, title: '越权编辑' } });
+      eq(denied.status, 403, '非主办成员编辑任务四被拒');
       const b = await api('GET', '/api/bootstrap', { token: ctx.boss });
       const t = b.data.tasks.find(x => x.id === 4);
       eq(t.title, '任务四-已编辑', '标题 trim');
@@ -1288,6 +1296,60 @@ async function main() {
       eq(Object.values(bb.data.assign_unread).some(u => u && u.count > 0), false, '本人派给自己的节点对自己豁免');
       await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: tid } });
       return '新加/改派触发提醒、本人派己豁免、改名不重复、邮件去重、完成后自动消与接口鉴权全通过';
+    });
+
+    await test('SRV-33', '节点截止日期：创建不隐式继承任务日期；显式填写/编辑保存与清空一致', async () => {
+      const d5 = addDays(TODAY, 5), d2 = addDays(TODAY, 2), d1 = addDays(TODAY, 1);
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '节点日期保存测试', owners: [2], due_date: d5, nodes: [
+        { name: '显式日期节点', member_id: 2, due_date: d2 },
+        { name: '未填日期节点', member_id: 2 },
+      ] } });
+      eq(add.status, 200, '创建成功');
+      const tid = add.data.task_id;
+      let t = (await api('GET', '/api/bootstrap', { token: ctx.boss })).data.tasks.find(x => x.id === tid);
+      ok(t, '任务可查询');
+      eq(t.due_date, d5, '任务截止日保存');
+      const n1 = t.nodes.find(n => n.name === '显式日期节点'), n2 = t.nodes.find(n => n.name === '未填日期节点');
+      eq(n1.due_date, d2, '节点显式日期保存');
+      eq(n2.due_date, null, '未填日期的节点不继承任务截止日');
+      const payload = t.nodes.map(n => ({ id: n.id, name: n.name, member_id: n.member_id, due_date: n.name === '未填日期节点' ? d1 : null, done: n.done }));
+      eq((await api('POST', '/api/task/update', { token: ctx.boss, body: { id: tid, nodes: payload } })).status, 200, '编辑保存成功');
+      t = (await api('GET', '/api/bootstrap', { token: ctx.boss })).data.tasks.find(x => x.id === tid);
+      eq(t.nodes.find(n => n.name === '未填日期节点').due_date, d1, '编辑补填日期保存');
+      eq(t.nodes.find(n => n.name === '显式日期节点').due_date, null, '编辑清空日期不继承任务日期');
+      await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: tid } });
+      return '新建节点不隐式继承；显式日期/编辑补填与清空均按提交值落库';
+    });
+
+    await test('SRV-34', '主办人编辑边界：可改本人主办任务；非主办 403；编辑直接改完结须走审批', async () => {
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '主办人编辑边界测试', owners: [2], collaborators: [3], nodes: [{ name: '李四节点', member_id: 3 }] } });
+      eq(add.status, 200, '创建协作任务');
+      const tid = add.data.task_id;
+      const e1 = await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: tid, title: '主办人改名后的任务', due_date: TODAY } });
+      eq(e1.status, 200, '主办人可编辑自己主办任务');
+      eq(db.tasks.find(t => t.id === tid).title, '主办人改名后的任务', '标题已更新');
+      eq((await api('POST', '/api/task/update', { token: ctx.li, body: { id: tid, title: '协作人越权改名' } })).status, 403, '协作人不能编辑');
+      eq((await api('POST', '/api/task/lock', { token: ctx.li, body: { task_id: tid } })).status, 403, '协作人不能取锁');
+      const lk = await api('POST', '/api/task/lock', { token: ctx.zhang, body: { task_id: tid } });
+      eq(lk.status, 200, '主办人可取得编辑锁');
+      const hb = await api('POST', '/api/task/lock/heartbeat', { token: ctx.zhang, body: { task_id: tid, token: lk.data.token } });
+      eq(hb.status, 200, '主办人可续期自己编辑锁');
+      const fin = await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: tid, title: '主办人改名后的任务', status: 'done', lock_token: lk.data.token } });
+      eq(fin.status, 200, '主办人编辑提交完结');
+      eq(fin.data.pending, true, '涉及他人时完结转审批');
+      eq(fin.data.kind, 'complete', '返回完结审批类型');
+      eq(db.tasks.find(t => t.id === tid).status, 'todo', '审批前状态未变');
+      const withdraw = await api('POST', '/api/approval/withdraw', { token: ctx.zhang, body: { id: fin.data.approval_id } });
+      eq(withdraw.status, 200, '主办人可撤回完结申请');
+      const solo = await api('POST', '/api/task/add', { token: ctx.zhang, headers: { 'Idempotency-Key': 'qa-solo-edit-done-1' }, body: { title: '主办人本人任务编辑完结', owners: [2], nodes: [{ name: '自己的节点', member_id: 2 }] } });
+      eq(solo.status, 200, '创建本人任务');
+      const finSolo = await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: solo.data.task_id, title: '主办人本人任务编辑完结', status: 'done' } });
+      eq(finSolo.status, 200, '本人任务编辑完结成功');
+      ok(!finSolo.data.pending, '本人任务完结无需审批');
+      eq(db.tasks.find(t => t.id === solo.data.task_id).status, 'done', '本人任务已完结');
+      await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: tid } });
+      await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: solo.data.task_id } });
+      return '主办人可编辑/取锁/续期；非主办 403；协作任务编辑完结转审批且不走后门；本人任务直接完结';
     });
 
     await test('SRV-26', '登出吊销持久化：token_revoke 写入 settings；重启后的新进程仍拒绝旧令牌（P2-4）', async () => {
