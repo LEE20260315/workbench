@@ -13,6 +13,7 @@ __pycache__/
 # 测试/临时产物
 *.png
 !docs/assets/banner-xicheng.png
+!docs/assets/seal-xicheng.png
 *.txt
 *.bak
 live.html
