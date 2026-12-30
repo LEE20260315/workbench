@@ -528,6 +528,9 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
 /* B1/B2：桌面端用工具栏常驻控件，手机端改由「筛选」弹层与「⋯」菜单承载 */
 #toolbar #btnFilterSheet{display:none}
 #moreMenu #mmExport{display:none}
+/* C2/C4：成员端「我的工作」分组与宽度 */
+body.is-member #app .grid{max-width:880px;margin-left:0}
+.mine-sec{margin:0 0 6px}
 @media (prefers-reduced-motion:reduce){#app.soft-in,.panel-swap{animation:none}}
 @media (hover:none){
   .pinbtn{opacity:.9}
@@ -651,6 +654,9 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
   /* B4：手机端「恢复默认」只留图标 */
   .pw-reset .lbl-l{display:none}
   .pw-reset{min-width:44px;height:auto;min-height:44px;padding:0}
+
+  /* C1：成员端底部导航已隐藏，留出安全边距 */
+  body.is-member main{padding-bottom:16px}
 }
 </style>
 </head>
@@ -872,7 +878,14 @@ function needLogin(message){try{localStorage.removeItem('wb_token')}catch(e){}TO
 function doLogin(){const name=l_name.value.trim(),code=l_code.value;if(!name){l_err.textContent='请输入姓名';l_name.focus();return}if(!code){l_err.textContent='请输入口令';l_code.focus();return}l_err.textContent='';l_btn.disabled=true;fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,code})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok||d.error){l_err.textContent=d.error||('登录失败 '+r.status);return}TOKEN=d.token;try{localStorage.setItem('wb_token',TOKEN)}catch(e){}ROLE=d.user.role;l_code.value='';enterApp()}).catch(()=>l_err.textContent='网络错误，请重试').finally(()=>{l_btn.disabled=false})}
 function logout(){const t=TOKEN;const finish=()=>{try{localStorage.removeItem('wb_token')}catch(e){}TOKEN='';needLogin()};if(!t){finish();return}fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},body:'{}'}).then(()=>{},()=>{}).then(finish)}
 function enterApp(){login.style.display='none';hd.style.display='flex';mn.style.display='block';setupShown=false;ENTER=true;load()}
-function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-block':'none';btnTask.style.display='inline-block';btnAppr.style.display='inline-block';tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';const ma=document.getElementById('mmAdd');if(ma)ma.style.display=boss?'flex':'none';const mw=document.getElementById('mmWho');if(mw&&DATA)mw.textContent=(boss?'负责人视图':'个人视图')+' · '+mName(DATA.me);if(!boss&&VIEW==='admin')setView('people')}
+function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-block':'none';btnTask.style.display='inline-block';btnAppr.style.display='inline-block';tabAdmin.style.display=boss?'block':'none';bnAdmin.style.display=boss?'block':'none';const rn=document.getElementById('rnAdmin');if(rn)rn.style.display=boss?'block':'none';const ma=document.getElementById('mmAdd');if(ma)ma.style.display=boss?'flex':'none';const mw=document.getElementById('mmWho');if(mw&&DATA)mw.textContent=(boss?'负责人视图':'个人视图')+' · '+mName(DATA.me);if(!boss&&VIEW==='admin')setView('people')
+  // C1/C3：成员端没有「人员」概念——三套视图导航整体隐藏，只留筛选；相关人与导出对成员无意义，一并隐藏
+  const isMember=!boss;document.body.classList.toggle('is-member',isMember);
+  document.querySelectorAll('.segmented,#railnav,#bottomnav').forEach(el=>{if(el)el.style.display=isMember?'none':''});
+  const rl=document.querySelector('.railhead .rlabel');if(rl)rl.textContent=isMember?'筛选':'筛选 · 全局';
+  ['fOwner','sf_owner'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=isMember?'none':''});
+  const ex=document.querySelector('#toolbar .mini.ghost[onclick="exportCSV()"]');if(ex)ex.style.display=isMember?'none':'';
+}
 function apprCount(){return (DATA&&DATA.approvals||[]).length}
 function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;const ru=(DATA&&DATA.appr_result_unread)||0;if(ROLE==='boss'){const n=apprCount();el.innerHTML='<span class="lbl-l">待审批'+(n?('（'+n+'）'):'')+'</span><span class="lbl-s">审批</span><span class="apprn">'+(n||'')+'</span>';el.classList.remove('appr-unread');return}el.innerHTML='<span class="lbl-l">'+(ru>0?'<i class="urdot" aria-hidden="true"></i> 我的申请（新结果 '+ru+'）':'我的申请')+'</span><span class="lbl-s">申请</span><span class="apprn">'+(ru>0?ru:'')+'</span>';el.classList.toggle('appr-unread',ru>0)}
 function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;UNREAD_CMT=d.unread_comments||{};ASSIGN_UNREAD=d.assign_unread||{};ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();refreshApprBtn();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'<div style="margin-top:12px"><button type="button" class="mini" onclick="load()">重试</button></div></div>'})}
@@ -1001,6 +1014,7 @@ function peopleModeSegHtml(){return `<div class="pw-seg" role="group" aria-label
 function renderPeople(members,tasks,td){
   LAST_RENDER_TASKS=tasks;LAST_TD=td;
   if(ROLE==='boss'&&PEOPLE_MODE==='wall')return renderPeopleWall(members,tasks,td);
+  if(ROLE!=='boss'){const me=(DATA.members||[]).find(x=>x.id===DATA.me);app.innerHTML=me?renderMine(me,tasks,td):'<div class="empty">暂无任务</div>';return}
   let h=ROLE==='boss'?`<div class="pw-bar">${peopleModeSegHtml()}<span class="pw-barhint">全明细视图：展示每位成员的全部任务明细</span></div>`:'';
   h+='<div class="grid">';
   members.forEach(m=>{h+=`<div class="card" data-people-full="${m.id}">${peopleMemberBody(m,tasks,td)}</div>`});
@@ -1026,6 +1040,38 @@ function memberUrgentPreview(myT,td){
   }).slice(0,2).map(x=>x.t);
 }
 function isMobileWall(){try{return matchMedia('(max-width:640px)').matches}catch(e){return window.innerWidth<=640}}
+// C2：成员端「我的工作」= 我的统计条 + 逾期/待开始/进行中/待验收 分组 + 已完成折叠。
+// 任务块一律复用 peopleMemberBody 的输出（只按 data-task 边界切分重排），不复制 taskBlock / nodeRow，
+// 因此勾选、审批、归档、未读小红点的行为与成员卡片下钻面板完全一致。
+function renderMine(m,tasks,td){
+  const body=peopleMemberBody(m,tasks,td);
+  const archIdx=body.indexOf('<div class="archhd"');
+  const head=archIdx>=0?body.slice(0,archIdx):body;
+  const arch=archIdx>=0?body.slice(archIdx):'';
+  const re=/<div class="task[^"]*" data-task="(-?\d+)">/g;
+  const hits=[];let mh;
+  while((mh=re.exec(head)))hits.push({id:+mh[1],start:mh.index});
+  if(!hits.length)return '<div class="grid mine">'+head+arch+'</div>';
+  const pre=head.slice(0,hits[0].start);
+  const blocks=hits.map((x,i)=>({id:x.id,html:head.slice(x.start,i+1<hits.length?hits[i+1].start:head.length)}));
+  const tmap={};(DATA.tasks||[]).forEach(t=>{tmap[t.id]=t});
+  const SEC=[['overdue','逾期'],['todo','待开始'],['doing','进行中'],['review','待验收']];
+  const groups={overdue:[],todo:[],doing:[],review:[]},rest=[];
+  blocks.forEach(b=>{
+    const t=tmap[b.id];
+    if(!t){rest.push(b);return}
+    const tg=taskDueTag(t,td);
+    if(tg&&tg.c==='p-over'){groups.overdue.push(b);return}
+    (groups[t.status]?groups[t.status]:groups.doing).push(b);
+  });
+  let h='<div class="grid mine">'+pre;
+  SEC.forEach(([k,label])=>{
+    if(!groups[k].length)return;
+    h+=`<div class="mine-sec" data-sec="${k}"><div class="dsec">${label}（${groups[k].length}）</div>`+groups[k].map(b=>b.html).join('')+'</div>';
+  });
+  if(rest.length)h+='<div class="mine-sec" data-sec="misc">'+rest.map(b=>b.html).join('')+'</div>';
+  return h+arch+'</div>';
+}
 function renderPeopleWall(members,tasks,td){
   const ordered=orderedPeopleMembers(members,tasks,td);
   if(!ordered.length){app.innerHTML='<div class="empty">暂无启用成员</div>';return}

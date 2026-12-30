@@ -612,14 +612,31 @@ def main():
                 mp.wait_for_timeout(400)
                 overflow_people = mp.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
                 record("MOB-02", "390 宽移动端成员人员视图无横向溢出", not overflow_people, f"scrollWidth={mp.evaluate('() => document.documentElement.scrollWidth')} innerWidth={mp.evaluate('() => window.innerWidth')}", "medium")
-                bn = mp.locator("#bottomnav")
-                bn_box = bn.bounding_box() if bn.count() else None
-                record("MOB-03", "390 宽移动端底部导航可见且在屏内", bn.is_visible() and bn_box is not None and bn_box["x"] >= -1 and bn_box["x"] + bn_box["width"] <= 391, f"box={bn_box}", "medium")
-                mp.locator("#bottomnav .bn[data-v='board']").click()
-                mp.wait_for_timeout(400)
-                overflow_board = mp.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
-                record("MOB-04", "390 宽移动端可切换到任务看板且无横向溢出", not overflow_board and "on" in (mp.locator("#bottomnav .bn[data-v='board']").get_attribute("class") or ""), f"overflow={overflow_board} tasks={mp.locator('#app .task').count()}", "medium")
+                # V1.17 C1：成员端不再有「人员/看板」概念，底部导航整体隐藏；主区为「我的工作」
+                bn_visible = mp.evaluate("() => !!document.getElementById('bottomnav').getClientRects().length")
+                mine_ok = mp.evaluate("() => !!document.querySelector('#app .mine')")
+                record("MOB-03", "390 宽移动端成员端底部导航按 C1 隐藏、主区为「我的工作」分组",
+                       (not bn_visible) and mine_ok, f"bnVisible={bn_visible} mine={mine_ok}", "medium")
+                # 看板切换能力改由负责人端验证（MOB-04b），成员端只校验无横向溢出
+                overflow_people2 = mp.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
+                record("MOB-04", "390 宽移动端成员端我的工作视图无横向溢出", not overflow_people2,
+                       f"overflow={overflow_people2} tasks={mp.locator('#app .task').count()}", "medium")
                 mctx.close()
+                # MOB-04b：负责人端手机可切看板且无横向溢出
+                bctx4 = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+                                            locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                bp4 = bctx4.new_page(); attach(bp4, "mob04b")
+                bp4.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(bp4, "负责人", "boss-code")
+                wait_app(bp4, "负责人视图")
+                close_setup_if_open(bp4, "boss-mob04b")
+                bp4.locator("#bottomnav .bn[data-v='board']").click()
+                bp4.wait_for_timeout(500)
+                ovf4b = bp4.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1")
+                on4b = "on" in (bp4.locator("#bottomnav .bn[data-v='board']").get_attribute("class") or "")
+                bctx4.close()
+                record("MOB-04b", "390 宽负责人端可切换到任务看板且无横向溢出", (not ovf4b) and on4b,
+                       f"overflow={ovf4b} on={on4b}", "medium")
             except Exception as e:  # noqa: BLE001
                 record("MOB-ABORT", "移动端冒烟未异常中止", False, f"{type(e).__name__}: {str(e)[:500]}", "medium")
 
@@ -2563,6 +2580,141 @@ def main():
                 det62 = f"{type(e).__name__}: {str(e)[:400]}"
             record("UI-62", "B4 360×640 人员工具条：恢复默认只留图标、工具条与卡墙无横向溢出、元素不出屏",
                    ok62, det62, "medium")
+
+            # ===== 批次 C（V1.17）：成员端信息架构 C1/C2/C3/C4 =====
+            # ---- UI-64：C1 成员端隐藏三套导航与「人员」概念（负责人不受影响） ----
+            ok64, det64 = False, ""
+            try:
+                def _nav_state(ctx_page):
+                    return ctx_page.evaluate("""() => {const vis=e=>!!(e&&e.getClientRects().length);
+                      return {rail:vis(document.getElementById('railnav')), bn:vis(document.getElementById('bottomnav')),
+                              seg:vis(document.querySelector('.segmented')),
+                              peopleNavVisible:[...document.querySelectorAll('.tab,.rn,.bn')].filter(e=>(e.textContent||'').includes('人员')&&vis(e)).length,
+                              rlabel:(document.querySelector('.railhead .rlabel')||{}).textContent,
+                              mine:!!document.querySelector('#app .mine'), member:document.body.classList.contains('is-member')};}""")
+                def _login_shot(name, code, role_text, vw, vh, tag, mobile=False):
+                    ctx = browser.new_context(viewport={"width": vw, "height": vh}, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                              is_mobile=mobile, has_touch=mobile, reduced_motion="reduce")
+                    pg = ctx.new_page(); attach(pg, tag)
+                    pg.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                    login_ui(pg, name, code)
+                    wait_app(pg, role_text)
+                    close_setup_if_open(pg, tag); pg.wait_for_timeout(500)
+                    st = _nav_state(pg)
+                    ctx.close()
+                    return st
+                m64 = _login_shot("张三", "zhangsan-code", "个人视图", 1440, 900, "v117-member-nav")
+                b64 = _login_shot("负责人", "boss-code", "负责人视图", 1440, 900, "v117-boss-nav")
+                m64m = _login_shot("张三", "zhangsan-code", "个人视图", 390, 844, "v117-member-nav-m", mobile=True)
+                b64m = _login_shot("负责人", "boss-code", "负责人视图", 390, 844, "v117-boss-nav-m", mobile=True)
+                ok64 = ((not m64["rail"]) and m64["rlabel"] == "筛选" and m64["mine"] and m64["member"]
+                        and not m64["peopleNavVisible"]
+                        and (not m64m["bn"]) and (not m64m["peopleNavVisible"]) and m64m["mine"]
+                        and b64["rail"] and b64["rlabel"] == "筛选 · 全局" and b64["peopleNavVisible"] >= 1 and not b64["member"]
+                        and b64m["bn"] and b64m["peopleNavVisible"] >= 1 and not b64m["member"])
+                det64 = f"deskMember={m64} deskBoss={b64} mobMember={m64m} mobBoss={b64m}"
+            except Exception as e:  # noqa: BLE001
+                det64 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-64", "C1 成员端隐藏三套导航与「人员」概念（只留筛选），负责人端导航完全不变",
+                   ok64, det64, "high")
+
+            # ---- UI-65：C2 成员端「我的工作」分组（逾期优先、按状态归组、无遗漏无重复、已完成可折叠） ----
+            ok65, det65 = False, ""
+            try:
+                c65 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p65 = c65.new_page(); attach(p65, "v117-mine")
+                p65.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p65, "张三", "zhangsan-code")
+                wait_app(p65, "个人视图")
+                close_setup_if_open(p65, "zs-65"); p65.wait_for_timeout(600)
+                g65 = p65.evaluate("""() => {
+                  const me=DATA.me, td=DATA.today;
+                  const myT=DATA.tasks.filter(t=>(t.owners||[]).includes(me)||(t.collaborators||[]).includes(me)||t.nodes.some(n=>n.member_id===me));
+                  const open=myT.filter(t=>t.status!=='done');
+                  const over=open.filter(t=>{const g=taskDueTag(t,td);return g&&g.c==='p-over'}).map(t=>t.id);
+                  const secs=[...document.querySelectorAll('#app .mine-sec')].map(e=>e.getAttribute('data-sec'));
+                  const inSec=(k)=>[...document.querySelectorAll('#app .mine-sec[data-sec="'+k+'"] .task[data-task]')].map(e=>+e.getAttribute('data-task'));
+                  const all=[...document.querySelectorAll('#app .mine-sec .task[data-task]')].map(e=>+e.getAttribute('data-task'));
+                  const arch=document.querySelector('#app .archhd');
+                  return {openIds:open.map(t=>t.id), overIds:over, secs, inOver:inSec('overdue'), allIds:all,
+                          hasArch:!!arch, archOpen:arch?arch.getAttribute('aria-expanded'):null,
+                          stats:[...document.querySelectorAll('#app .mine .stats b')].map(e=>e.textContent)};}""")
+                # 已完成折叠：点一下应切换 aria-expanded 与 arch-body.collapsed
+                arch_before = g65["archOpen"]
+                if g65["hasArch"]:
+                    p65.click("#app .archhd"); p65.wait_for_timeout(400)
+                    arch_after = p65.evaluate("""() => {const a=document.querySelector('#app .archhd'); const b=document.querySelector('#app .arch-body');
+                      return {exp:a?a.getAttribute('aria-expanded'):null, collapsed:b?b.classList.contains('collapsed'):null};}""")
+                    p65.click("#app .archhd"); p65.wait_for_timeout(400)
+                else:
+                    arch_after = {"exp": None, "collapsed": None}
+                c65.close()
+                no_dup = len(g65["allIds"]) == len(set(g65["allIds"]))
+                covered = set(g65["allIds"]) == set(g65["openIds"])
+                over_first = (not g65["overIds"]) or (g65["secs"] and g65["secs"][0] == "overdue")
+                over_match = set(g65["inOver"]) == set(g65["overIds"])
+                sec_ok = all(s in ("overdue", "todo", "doing", "review", "misc") for s in g65["secs"])
+                arch_ok = (not g65["hasArch"]) or (arch_after["exp"] in ("true", "false") and arch_after["collapsed"] is not None)
+                ok65 = no_dup and covered and over_first and over_match and sec_ok and arch_ok and bool(g65["stats"])
+                det65 = (f"secs={g65['secs']} open={len(g65['openIds'])} over={g65['overIds']} inOver={g65['inOver']} "
+                         f"all={g65['allIds']} dup={not no_dup} cover={covered} arch={arch_before}->{arch_after} stats={g65['stats']}")
+            except Exception as e:  # noqa: BLE001
+                det65 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-65", "C2 成员端「我的工作」：逾期分组置顶、按状态归组不重不漏、已完成折叠可用、统计同步",
+                   ok65, det65, "high")
+
+            # ---- UI-66：C3 成员端无「相关人员」筛选与导出（负责人端保留） ----
+            ok66, det66 = False, ""
+            try:
+                def _f_state(pg):
+                    return pg.evaluate("""() => {const vis=e=>!!(e&&e.getClientRects().length);
+                      const ex=[...document.querySelectorAll('#toolbar .mini.ghost')].find(b=>(b.getAttribute('onclick')||'').includes('exportCSV'));
+                      return {owner:vis(document.getElementById('fOwner')), sf:vis(document.getElementById('sf_owner')),
+                              exp:vis(ex)};}""")
+                c66 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p66 = c66.new_page(); attach(p66, "v117-member-filters")
+                p66.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p66, "张三", "zhangsan-code")
+                wait_app(p66, "个人视图")
+                close_setup_if_open(p66, "zs-66"); p66.wait_for_timeout(400)
+                m66 = _f_state(p66)
+                c66.close()
+                c66b = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p66b = c66b.new_page(); attach(p66b, "v117-boss-filters")
+                p66b.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p66b, "负责人", "boss-code")
+                wait_app(p66b, "负责人视图")
+                close_setup_if_open(p66b, "boss-66"); p66b.wait_for_timeout(400)
+                b66 = _f_state(p66b)
+                c66b.close()
+                ok66 = (not m66["owner"]) and (not m66["sf"]) and (not m66["exp"]) and b66["owner"] and b66["exp"]
+                det66 = f"member={m66} boss={b66}"
+            except Exception as e:  # noqa: BLE001
+                det66 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-66", "C3 成员端隐藏「相关人员」筛选（含筛选弹层镜像）与导出 CSV，负责人端保留",
+                   ok66, det66, "medium")
+
+            # ---- UI-67：C4 成员端桌面容器宽度 ≤880 且左对齐 ----
+            ok67, det67 = False, ""
+            try:
+                c67 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p67 = c67.new_page(); attach(p67, "v117-member-width")
+                p67.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p67, "张三", "zhangsan-code")
+                wait_app(p67, "个人视图")
+                close_setup_if_open(p67, "zs-67"); p67.wait_for_timeout(500)
+                w67 = p67.evaluate("""() => {const g=document.querySelector('#app .grid'); if(!g)return null;
+                  const r=g.getBoundingClientRect(); const a=document.getElementById('app');
+                  const ar=a.getBoundingClientRect(); const cs=getComputedStyle(a);
+                  const innerLeft=ar.left+parseFloat(cs.paddingLeft||0);
+                  return {w:Math.round(r.width), left:Math.round(r.left), appInnerLeft:Math.round(innerLeft),
+                  appW:Math.round(ar.width)};}""")
+                c67.close()
+                ok67 = bool(w67) and w67["w"] <= 880 and abs(w67["left"] - w67["appInnerLeft"]) <= 2
+                det67 = str(w67)
+            except Exception as e:  # noqa: BLE001
+                det67 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-67", "C4 成员端桌面任务容器宽度 ≤880px 且与筛选栏左对齐（不居中）", ok67, det67, "medium")
 
             browser.close()
     finally:
