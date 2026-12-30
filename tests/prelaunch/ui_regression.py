@@ -8,6 +8,7 @@
 产物：qa/artifacts/regression_ui.json、少量本地截图/导出探针。
 """
 import csv
+import datetime as _dt
 import io
 import json
 import os
@@ -1718,7 +1719,7 @@ def main():
                              pills:[...box.querySelectorAll('.node .pill')].map(x=>x.textContent.trim()),
                              cells:Object.fromEntries([...box.querySelectorAll('.dgrid > div')].map(d=>[d.querySelector('span').textContent.trim(), d.querySelector('b').textContent.trim()])) }; }""")
                 detail_ok = (f"截止 {d10}" in detail49["dates"] and "未设截止" in detail49["dates"]
-                             and detail49["pills"] == [] and detail49["cells"].get("截止日期") == d10)
+                             and detail49["pills"] == [] and detail49["cells"].get("截止日期", "").split("（")[0] == d10)
                 p49.evaluate("""(id) => { const t=DATA.tasks.find(x=>x.id===id); t.__origCreated=t.created_at; t.created_at='2026-12-24T17:30:00Z'; openDetail(id); }""", idA)
                 p49.wait_for_timeout(260)
                 created_text = p49.evaluate("""() => { const d=[...document.querySelectorAll('#mDetail .dgrid > div')].find(x=>x.querySelector('span').textContent.trim()==='创建于'); return d?d.querySelector('b').textContent.trim():''; }""")
@@ -2198,6 +2199,214 @@ def main():
                         api(BASE, "/api/task/delete", {"id": id52}, token=api_login(BASE, "负责人", "boss-code"))
                 except Exception:
                     pass
+
+            # ===== 批次 A（V1.17）：手机端 UI 缺陷修复 A1/A2/A3/A4/A5/A6 =====
+            mobA = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", has_touch=True,
+                                       is_mobile=True, timezone_id="Asia/Shanghai", reduced_motion="reduce")
+            pA = mobA.new_page(); attach(pA, "v117-mobile")
+            try:
+                pA.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(pA, "负责人", "boss-code")
+                wait_app(pA, "负责人视图")
+                close_setup_if_open(pA, "boss-A")
+
+                # ---- UI-53：A1 手机看板右侧标签不再被 .col-inner 裁切（390 宽） ----
+                ok53, det53 = False, ""
+                try:
+                    click_view(pA, "board"); pA.wait_for_timeout(700)
+                    m53 = pA.evaluate("""() => {
+                      const cols=[...document.querySelectorAll('.col-inner')].map(el=>({sw:el.scrollWidth,cw:el.clientWidth}));
+                      const gaps=[...document.querySelectorAll('.tt.clkrow')].slice(0,8).map(r=>{
+                        const card=r.closest('.card'); const pill=r.querySelector('.pill-nt');
+                        if(!card||!pill) return null;
+                        return Math.round(card.getBoundingClientRect().right-pill.getBoundingClientRect().right);
+                      }).filter(v=>v!=null);
+                      return {cols, minGap:gaps.length?Math.min(...gaps):null, n:gaps.length};
+                    }""")
+                    bad53 = [c for c in m53["cols"] if c["sw"] > c["cw"] + 1]
+                    ok53 = (not bad53) and (m53["minGap"] is not None) and m53["minGap"] >= 14
+                    det53 = f"overflow={bad53} minGap={m53['minGap']} n={m53['n']}"
+                    shot(pA, "ui53-board-clip.png")
+                except Exception as e:  # noqa: BLE001
+                    det53 = f"{type(e).__name__}: {str(e)[:300]}"
+                record("UI-53", "A1 手机看板（390）任务行右侧「协作/独立」标签不被卡片裁切（col-inner 无横向溢出、留白 ≥14px）",
+                       ok53, det53, "high")
+
+                # ---- UI-54：A2 触屏端成员顺序条（可见、≥44px、上移/下移生效并持久化、边界安全） ----
+                ok54, det54 = False, ""
+                try:
+                    click_view(pA, "people"); pA.wait_for_timeout(800)
+                    g54 = pA.evaluate("""() => {
+                      const orders=[...document.querySelectorAll('.pw-order')].filter(e=>e.getClientRects().length);
+                      const sizes=[...document.querySelectorAll('.pw-order .pw-move')].map(b=>{const r=b.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)]});
+                      const pins=[...document.querySelectorAll('.pw-pin')].filter(e=>e.getClientRects().length).length;
+                      const cards=document.querySelectorAll('.pw-card[data-people-card]').length;
+                      return {orders:orders.length, sizes, pins, cards, ids:(typeof orderedPeopleIds==='function'?orderedPeopleIds():[])};
+                    }""")
+                    ids0 = [str(x) for x in g54["ids"]]
+                    first_id = g54["ids"][0] if g54["ids"] else None
+                    second_id = g54["ids"][1] if len(g54["ids"]) > 1 else None
+                    # 边界：首张卡「上移」应无变化
+                    pA.locator(f'.pw-card[data-people-card="{first_id}"] .pw-move').first.click(); pA.wait_for_timeout(500)
+                    ids_after_up = [str(x) for x in pA.evaluate("() => orderedPeopleIds()")]
+                    # 首张卡「下移」应与第二位互换
+                    moved = False
+                    if second_id is not None:
+                        pA.locator(f'.pw-card[data-people-card="{first_id}"] .pw-move').nth(1).click()
+                        pA.wait_for_timeout(600)
+                        ids_after_down = [str(x) for x in pA.evaluate("() => orderedPeopleIds()")]
+                        moved = len(ids_after_down) > 1 and ids_after_down[0] == str(second_id) and ids_after_down[1] == str(first_id)
+                    # 刷新后持久化
+                    pA.reload(wait_until="domcontentloaded", timeout=30000); wait_app(pA, "负责人视图"); pA.wait_for_timeout(800)
+                    ids_reload = [str(x) for x in pA.evaluate("() => orderedPeopleIds()")]
+                    persist = moved and ids_reload[:2] == [str(second_id), str(first_id)]
+                    minbtn = min([min(s) for s in g54["sizes"]]) if g54["sizes"] else 0
+                    ok54 = (g54["orders"] == g54["cards"] and g54["cards"] >= 2 and minbtn >= 44
+                            and ids_after_up == ids0 and moved and persist and g54["pins"] >= 1)
+                    det54 = f"orders={g54['orders']} cards={g54['cards']} minBtn={minbtn} pins={g54['pins']} upNoop={ids_after_up==ids0} moved={moved} persist={persist}"
+                    shot(pA, "ui54-mobile-order.png")
+                except Exception as e:  # noqa: BLE001
+                    det54 = f"{type(e).__name__}: {str(e)[:300]}"
+                record("UI-54", "A2 触屏端成员顺序条：可见、按钮 ≥44px、上移/下移生效且刷新后保持、首尾边界不报错、原「置顶」按钮保留可用",
+                       ok54, det54, "high")
+
+                # ---- UI-55：A3 手机端 4 处热区 ≥44px（看板列头 / 人员工具条 / 管理页显示已完成 / 优先级按钮） ----
+                ok55, det55 = False, ""
+                try:
+                    h55 = {}
+                    click_view(pA, "board"); pA.wait_for_timeout(600)
+                    h55["colhd"] = pA.evaluate("() => {const e=document.querySelector('.colhd'); return e?Math.round(e.getBoundingClientRect().height):0}")
+                    click_view(pA, "people"); pA.wait_for_timeout(600)
+                    h55["pwReset"] = pA.evaluate("() => {const e=document.querySelector('.pw-bar .mini.ghost'); return e?Math.round(e.getBoundingClientRect().height):0}")
+                    click_view(pA, "admin"); pA.wait_for_timeout(700)
+                    h55["adminDone"] = pA.evaluate("() => {const e=document.getElementById('btnAdminDone'); return e?Math.round(e.getBoundingClientRect().height):0}")
+                    tid55 = pA.evaluate("() => {const t=DATA.tasks.find(x=>x.status!=='done'); return t?t.id:null}")
+                    if tid55:
+                        pA.evaluate("(tid) => openDetail(tid)", tid55)
+                        pA.wait_for_selector("#mDetail.on", timeout=10000); pA.wait_for_timeout(400)
+                        h55["priOpt"] = pA.evaluate("() => {const e=document.querySelector('#mDetail .pri-opt'); return e?Math.round(e.getBoundingClientRect().height):0}")
+                    ok55 = all(v >= 44 for v in h55.values() if v is not None) and h55.get("priOpt", 0) >= 44
+                    det55 = str(h55)
+                    shot(pA, "ui55-tap-targets.png")
+                except Exception as e:  # noqa: BLE001
+                    det55 = f"{type(e).__name__}: {str(e)[:300]}"
+                record("UI-55", "A3 手机端热区 ≥44px：看板列头 colhd / 人员「恢复默认」/ 管理页「显示已完成」/ 详情优先级按钮", ok55, det55, "high")
+
+                # ---- UI-56：A4 手机端最小字号（正文 ≥11px、辅助标签 ≥12px、无文字被裁） ----
+                ok56, det56 = False, ""
+                try:
+                    if pA.evaluate("() => !!document.getElementById('mDetail').classList.contains('on')"):
+                        pA.evaluate("() => closeBox('mDetail')"); pA.wait_for_timeout(300)
+                    f56 = pA.evaluate("""() => {
+                      const KEY='.pill,.tag,.cmtbadge,.closedvia-tag,.newassign-tag,.assign-btn,.stats span,.pw-stats span,.pw-urg-l2,.pw-pcat,.pw-foot,.task-meta,.node-date,.dgrid span,.act-t';
+                      const keyBad=[...document.querySelectorAll(KEY)].map(e=>({c:e.className,fs:parseFloat(getComputedStyle(e).fontSize)}))
+                        .filter(o=>o.fs<12).map(o=>o.c+'='+o.fs);
+                      const all=[...document.querySelectorAll('#app *')].filter(e=>e.children.length===0&&(e.textContent||'').trim())
+                        .map(e=>parseFloat(getComputedStyle(e).fontSize)).filter(v=>v>0);
+                      const minAll=all.length?Math.min(...all):0;
+                      const clip=[...document.querySelectorAll('.pw-pills,.pw-urg')].filter(e=>e.scrollWidth>e.clientWidth+2).length;
+                      return {keyBad:keyBad.slice(0,6), minAll, clip, n:all.length};
+                    }""")
+                    ok56 = (not f56["keyBad"]) and f56["minAll"] >= 11 and f56["clip"] == 0
+                    det56 = f"keyBad={f56['keyBad']} minAll={f56['minAll']} clip={f56['clip']} n={f56['n']}"
+                    shot(pA, "ui56-fonts.png")
+                except Exception as e:  # noqa: BLE001
+                    det56 = f"{type(e).__name__}: {str(e)[:300]}"
+                record("UI-56", "A4 手机端最小字号：辅助标签 ≥12px、其余正文 ≥11px、卡面 pill/urg 文字不被裁", ok56, det56, "high")
+            finally:
+                try:
+                    mobA.close()
+                except Exception:
+                    pass
+
+            # ---- UI-57：A5 请求失败可重试 / 超时提示 / 离线提示 ----
+            ok57, det57 = False, ""
+            try:
+                c57 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN",
+                                          timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p57 = c57.new_page(); attach(p57, "v117-api-fail")
+                p57.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p57, "负责人", "boss-code")
+                wait_app(p57, "负责人视图")
+                close_setup_if_open(p57, "boss-57")
+                # ① bootstrap 500 → 重试按钮 → 恢复
+                p57.route("**/api/bootstrap", lambda route: route.fulfill(status=500, content_type="application/json",
+                                                                          body='{"error":"boom"}'))
+                p57.evaluate("() => load()")
+                p57.wait_for_selector("#app .empty button", timeout=15000)
+                retry_txt = p57.locator("#app .empty").inner_text()
+                p57.unroute("**/api/bootstrap")
+                p57.locator("#app .empty button").click()
+                p57.wait_for_function("() => document.querySelectorAll('#app .pw-card,#app .card').length>0", timeout=20000)
+                # ② 超时：把超时压到 1ms，abort 路径必须转成中文「请求超时」
+                p57.evaluate("() => { window.__apiTimeoutMs = 1; }")
+                p57.evaluate("() => load()")
+                p57.wait_for_function("() => (document.getElementById('app').textContent||'').includes('请求超时')", timeout=15000)
+                to_txt = p57.locator("#app").inner_text()
+                p57.evaluate("() => { delete window.__apiTimeoutMs; }")
+                p57.evaluate("() => load()")
+                p57.wait_for_function("() => document.querySelectorAll('#app .pw-card,#app .card').length>0", timeout=20000)
+                # ③ 离线提示
+                p57.evaluate("() => { window.dispatchEvent(new Event('offline')); }")
+                p57.wait_for_function("() => (document.getElementById('toasts')||{}).textContent && document.getElementById('toasts').textContent.includes('网络已断开')", timeout=8000)
+                ok57 = ("重试" in retry_txt) and ("请求超时" in to_txt)
+                det57 = f"retry='{retry_txt[:60]}' timeout='{to_txt[:80]}'"
+                shot(p57, "ui57-api-fail.png")
+                c57.close()
+            except Exception as e:  # noqa: BLE001
+                det57 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-57", "A5 请求失败显示「重试」并可恢复、超时提示「请求超时」、断网提示「网络已断开」",
+                   ok57, det57, "high")
+
+            # ---- UI-58：A6 截止日期快捷选项 + 中文回显（含星期）+ 详情显示星期 ----
+            ok58, det58 = False, ""
+            id58 = None
+            bt58 = None
+            try:
+                bt58 = api_login(BASE, "负责人", "boss-code")
+                d58 = (_dt.date.today() + _dt.timedelta(days=1)).isoformat()
+                _, js58 = api(BASE, "/api/task/add", {"title": "ZZZ_QA_日期回显", "owners": [2], "due_date": d58,
+                                                       "nodes": [{"name": "回显节点", "member_id": 2, "due_date": d58}]}, token=bt58)
+                id58 = js58.get("task_id") if isinstance(js58, dict) else None
+                c58 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN",
+                                          timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p58 = c58.new_page(); attach(p58, "v117-date-quick")
+                p58.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p58, "负责人", "boss-code")
+                wait_app(p58, "负责人视图")
+                close_setup_if_open(p58, "boss-58")
+                p58.evaluate("() => openTask(null)")
+                p58.wait_for_selector("#mTask.on", timeout=10000); p58.wait_for_timeout(400)
+                p58.locator("#t_due_quick button", has_text="明天").first.click(); p58.wait_for_timeout(250)
+                v_morrow = p58.evaluate("() => document.getElementById('t_due').value")
+                echo1 = p58.evaluate("() => document.getElementById('t_due_echo').textContent")
+                expect = p58.evaluate("""() => {const b=new Date(DATA.today+'T00:00:00');b.setDate(b.getDate()+1);
+                  return b.getFullYear()+'-'+String(b.getMonth()+1).padStart(2,'0')+'-'+String(b.getDate()).padStart(2,'0')}""")
+                p58.locator("#t_due_quick button", has_text="清除").first.click(); p58.wait_for_timeout(250)
+                v_clear = p58.evaluate("() => document.getElementById('t_due').value")
+                echo2 = p58.evaluate("() => document.getElementById('t_due_echo').textContent")
+                p58.evaluate("() => closeBox('mTask')"); p58.wait_for_timeout(400)
+                # 详情：截止日期带「（周X）」；用自建任务确保存在带截止的任务
+                p58.evaluate("() => load(true)")
+                p58.wait_for_function("(tid) => typeof DATA!=='undefined' && DATA.tasks.some(t=>t.id===tid)", arg=id58, timeout=20000)
+                p58.evaluate("(tid) => openDetail(tid)", id58)
+                p58.wait_for_selector("#mDetail.on", timeout=10000); p58.wait_for_timeout(400)
+                dgrid = p58.evaluate("() => {const d=[...document.querySelectorAll('#mDetail .dgrid>div')].find(x=>x.textContent.includes('截止日期'));return d?d.textContent:''}")
+                week_ok = ("（周" in dgrid) and ("）" in dgrid) and (d58 in dgrid)
+                ok58 = (v_morrow == expect) and ("周" in echo1) and (v_clear == "") and ("未设截止" in echo2) and week_ok
+                det58 = f"morrow={v_morrow}/{expect} echo1='{echo1}' clear='{v_clear}' echo2='{echo2}' dgrid='{dgrid[:50]}'"
+                shot(p58, "ui58-date.png")
+                c58.close()
+            except Exception as e:  # noqa: BLE001
+                det58 = f"{type(e).__name__}: {str(e)[:400]}"
+            finally:
+                if id58:
+                    try:
+                        api(BASE, "/api/task/delete", {"id": id58}, token=(bt58 or api_login(BASE, "负责人", "boss-code")))
+                    except Exception:
+                        pass
+            record("UI-58", "A6 截止日期「明天/清除」快捷按钮生效、回显含星期、详情截止日期带（周X）",
+                   ok58, det58, "medium")
 
             browser.close()
     finally:
