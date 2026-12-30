@@ -19,7 +19,7 @@
 ![](https://img.shields.io/badge/node-%3E%3D20-141414?style=flat-square)
 ![](https://img.shields.io/badge/python-3.x-141414?style=flat-square)
 ![](https://img.shields.io/badge/stack-Node%20%2B%20Supabase-141414?style=flat-square)
-![](https://img.shields.io/badge/regression-34%20%2B%2071%20%2B%2015-141414?style=flat-square)
+![](https://img.shields.io/badge/regression-41%20%2B%20104%20%2B%2018-141414?style=flat-square)
 
 <br>
 
@@ -47,7 +47,7 @@
 
 ## 覽 <a id="覽"></a>
 
-<sub>※ 下列特點皆見於 V1.16 現行版本；頁面與文件一律以角色稱呼，不書真實人名。</sub>
+<sub>※ 下列特點皆見於 V1.17 現行版本；頁面與文件一律以角色稱呼，不書真實人名。</sub>
 
 | 號 | 特點 | 要目 |
 |---|---|---|
@@ -94,7 +94,7 @@
 | 〇五 | `sender/reminder_config.json.example` | 配置樣例；複製為 `reminder_config.json` 並填 SMTP 授權碼（已忽略） | 是 |
 | 〇六 | `sender/run.bat` · `run-send-daily-*.cmd` · `.vbs` | 人工雙擊與 Windows 任務計劃之無窗啟動器 | 是 |
 | 〇七 | `migrations/` | 冪等 DDL：`2026-12-24-tasks-completed-at.sql`、`2026-12-25-nodes-closed-via.sql`、`2026-12-25-nodes-assigned.sql` | 是 |
-| 〇八 | `tests/prelaunch/` | 本地回歸：服務端 32 項、Chromium E2E 67 項（含 390／360px 真觸屏與手機幾何門禁）、發信器 15 項、無障礙掃描；`mock_stack.js` 全程內存 mock，不碰線上 | 是 |
+| 〇八 | `tests/prelaunch/` | 本地回歸：服務端 41 項、Chromium E2E 104 項（含 390／360px 真觸屏與手機幾何門禁）、發信器 18 項、發布門禁 11 條、無障礙掃描；`mock_stack.js` 全程內存 mock，不碰線上 | 是 |
 | 〇九 | `tests/*.py` | 歷史線上腳本，僅作歸檔；口令改由環境變量讀取 | 是 |
 | 一〇 | `docs/assets/` | 本頁橫幅與朱印素材 | 是 |
 | — | `sender/reminder_config.json` · `send_state.json` | SMTP 憑據與發信冪等狀態 | 否 |
