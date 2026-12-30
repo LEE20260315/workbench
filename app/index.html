@@ -469,6 +469,13 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 .atask .a-meta span{white-space:nowrap}
 .a-ops{display:flex;gap:6px;align-items:flex-start;flex:none}
 .a-ops button{white-space:nowrap;flex:none}
+/* E1：批量模式 */
+.batchbar{position:sticky;top:8px;z-index:6;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;margin:0 0 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 18px rgba(34,31,26,.07)}
+.batchbar .bc{margin-right:auto;font-size:13px;font-weight:600;color:var(--sub)}
+.batchbar button{flex:none}
+.batchcell{display:flex;align-items:center;justify-content:center;flex:none;width:44px;min-height:44px;margin:-8px 2px -8px -8px;cursor:pointer}
+.batchck{width:22px;height:22px;margin:0;accent-color:var(--accent);cursor:pointer}
+@media (pointer:coarse){.batchck{width:26px;height:26px}}
 .atask>.ttl{min-width:0}
 .sec{flex-wrap:wrap;row-gap:6px}
 .sec .sec-t{white-space:nowrap}
@@ -577,7 +584,7 @@ body.is-member #app .grid{max-width:880px;margin-left:0}
   .atask{grid-template-columns:minmax(0,1fr) 86px;gap:10px;align-items:start;padding:13px 14px}
   .a-ops{flex-direction:column;gap:7px;width:100%}
   .a-ops button{width:100%;min-height:40px;padding:8px 4px;font-size:12.5px;border-radius:10px}
-  .a-ops button.danger{margin-top:3px}
+  .a-ops button.danger{margin-top:3px;background:transparent;border:1px solid #e7d2c9;color:var(--over)}
   .amember{flex-wrap:wrap}
   .amember button{min-height:40px;white-space:nowrap}
 
@@ -727,6 +734,15 @@ body.is-member #app .grid{max-width:880px;margin-left:0}
     <span class="qcount" id="qcount"></span>
     <span class="tspacer" style="flex:1"></span>
     <button class="mini ghost" onclick="exportCSV()">⬇ 导出 CSV</button>
+    <button type="button" class="mini ghost" id="btnBatch" onclick="toggleBatchMode()" aria-pressed="false" style="display:none">批量</button>
+  </div>
+  <div class="batchbar" id="batchBar" style="display:none" role="toolbar" aria-label="批量操作">
+    <span class="bc" id="batchCount">已选 0 项</span>
+    <button type="button" class="mini ghost" id="batchAdvDoing" onclick="batchAdvance('doing')">推进到进行中</button>
+    <button type="button" class="mini ghost" id="batchAdvReview" onclick="batchAdvance('review')">推进到待验收</button>
+    <button type="button" class="mini ghost" id="batchPin" onclick="batchPin()">置顶</button>
+    <button type="button" class="mini danger" id="batchDel" onclick="batchDelete()">删除</button>
+    <button type="button" class="mini ghost" onclick="exitBatch()">取消</button>
   </div>
   <div id="app"><div class="empty">加载中…</div></div>
   <button type="button" class="railopen" onclick="toggleRail()" aria-label="展开筛选面板">☰ 筛选</button>
@@ -771,12 +787,13 @@ body.is-member #app .grid{max-width:880px;margin-left:0}
     <div><label>状态</label><select id="t_st" aria-label="状态"><option value="todo">待开始</option><option value="doing">进行中</option><option value="review">待验收</option><option value="done">已完成</option></select></div>
   </div>
   <div class="two" style="margin-top:12px">
-    <div><label>截止日期</label><input type="date" id="t_due" aria-label="截止日期" onchange="dueEcho()"><div class="datequick" id="t_due_quick"><button type="button" class="mini ghost" onclick="setDueQuick(0)">今天</button><button type="button" class="mini ghost" onclick="setDueQuick(1)">明天</button><button type="button" class="mini ghost" onclick="setDueQuick('fri')">本周五</button><button type="button" class="mini ghost" onclick="setDueQuick('mon')">下周一</button><button type="button" class="mini ghost" onclick="setDueQuick(null)">清除</button></div><div class="hint" id="t_due_echo"></div></div>
+    <div><label>截止日期</label><input type="date" id="t_due" aria-label="截止日期" onchange="dueEcho(true)"><div class="datequick" id="t_due_quick"><button type="button" class="mini ghost" onclick="setDueQuick(0)">今天</button><button type="button" class="mini ghost" onclick="setDueQuick(1)">明天</button><button type="button" class="mini ghost" onclick="setDueQuick('fri')">本周五</button><button type="button" class="mini ghost" onclick="setDueQuick('mon')">下周一</button><button type="button" class="mini ghost" onclick="setDueQuick(null)">清除</button></div><div class="hint" id="t_due_echo"></div></div>
     <div><label>负责人（主办）</label><select id="t_owner" aria-label="负责人（主办）"></select></div>
   </div>
   <label style="margin-top:14px">协作参与人（可多选，勾选后自动设为协作任务）</label>
   <div class="chips" id="t_collab"></div>
   <label style="margin-top:16px">工作节点（可逐条指派到人）</label>
+  <div class="hint" id="t_node_hint" style="margin:-2px 0 6px">未填截止的节点会跟随任务截止日期；手动改过的不受影响。</div>
   <div id="tNodes"></div>
   <button class="mini ghost" onclick="addNode()">＋ 加一个节点</button>
   <label style="margin-top:16px">详细说明（可选 · 背景 / 要求 / 注意事项，一句话说不清就写这里）</label>
@@ -795,7 +812,7 @@ body.is-member #app .grid{max-width:880px;margin-left:0}
     <div id="t_conflict_latest" class="conflict-latest" hidden></div>
   </div>
   </div>
-  <div class="box-ft mfoot"><button type="button" onclick="requestCloseModal('mTask')">取消</button><button class="pri" id="t_save" onclick="saveTask()">保存并分派</button></div>
+  <div class="box-ft mfoot"><button type="button" onclick="requestCloseModal('mTask')">取消</button><button type="button" id="t_save_more" onclick="saveTask(true)" style="display:none">保存并再添一条</button><button class="pri" id="t_save" onclick="saveTask()">保存并分派</button></div>
 </div></div>
 
 <div class="modal" id="mDetail" role="dialog" aria-modal="true" aria-labelledby="detailTitle"><div class="box" style="max-width:600px" id="mDetailBox"></div></div>
@@ -896,6 +913,7 @@ function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-blo
   const rl=document.querySelector('.railhead .rlabel');if(rl)rl.textContent=isMember?'筛选':'筛选 · 全局';
   ['fOwner','sf_owner'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=isMember?'none':''});
   const ex=document.querySelector('#toolbar .mini.ghost[onclick="exportCSV()"]');if(ex)ex.style.display=isMember?'none':'';
+  if(!isMember)syncBatchBar();
 }
 function apprCount(){return (DATA&&DATA.approvals||[]).length}
 function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;const ru=(DATA&&DATA.appr_result_unread)||0;if(ROLE==='boss'){const n=apprCount();el.innerHTML='<span class="lbl-l">待审批'+(n?('（'+n+'）'):'')+'</span><span class="lbl-s">审批</span><span class="apprn">'+(n||'')+'</span>';el.classList.remove('appr-unread');return}el.innerHTML='<span class="lbl-l">'+(ru>0?'<i class="urdot" aria-hidden="true"></i> 我的申请（新结果 '+ru+'）':'我的申请')+'</span><span class="lbl-s">申请</span><span class="apprn">'+(ru>0?ru:'')+'</span>';el.classList.toggle('appr-unread',ru>0)}
@@ -954,7 +972,7 @@ function syncPwSegInds(){
 }
 // 原地内容切换（筛选/排序/显示已完成等）的轻量过渡
 function softIn(el){const n=el||document.getElementById('app');if(!n||reduceMotion())return;n.classList.remove('soft-in');void n.offsetWidth;n.classList.add('soft-in')}
-function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';VIEW=v;ENTER=true;document.querySelectorAll('.tab,.bn,.rn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render();syncSegInds()}
+function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';if(VIEW!==v){BATCH.sel.clear()}VIEW=v;ENTER=true;document.querySelectorAll('.tab,.bn,.rn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render();syncSegInds();syncBatchBar()}
 function toggleRail(){const c=document.body.classList.toggle('rail-collapsed');try{localStorage.setItem('wb_rail_collapsed',c?'1':'0')}catch(e){}const b=document.querySelector('.railfold');if(b)b.setAttribute('title',c?'展开筛选面板':'收起筛选面板')}
 function navKey(e,v){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();setView(v,e.currentTarget)}}
 function mName(id){const m=(DATA&&DATA.members||[]).find(x=>x.id===id);return m?m.name:''}
@@ -1169,7 +1187,7 @@ function renderBoard(tasks,td){
       const ownerTxt=(t.owners||[]).map(mName).filter(Boolean);
       const ownerTag=ownerTxt.length?`<span class="tag">主办 ${esc(ownerTxt.length>2?ownerTxt[0]+' 等 '+ownerTxt.length+' 人':ownerTxt.join('、'))}</span>`:'';
       const open=nodeOpenState(t.id,false);const ndone=t.nodes.filter(n=>n.done).length;
-      h+=`<div class="task ${t.pinned?'pinned':''}" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span class="tt-tags">${lockPill(t)}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span> `:''}<span class="pill pill-nt">${t.ttype==='collab'?'协作':'独立'}</span>${ownerTag}</span>${taskMetaLine(t)}</div><span class="task-actions">${pinBtn}${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${t.nodes.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},false)"><span class="foldchev">▾</span>节点 ${ndone}/${t.nodes.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">暂无节点 · 待细化分工</li>'}</ul></div></div>`
+      h+=`<div class="task ${t.pinned?'pinned':''}" data-task="${t.id}"><div class="taskhead">${batchCell(t.id)}<div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span class="tt-tags">${lockPill(t)}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span> `:''}<span class="pill pill-nt">${t.ttype==='collab'?'协作':'独立'}</span>${ownerTag}</span>${taskMetaLine(t)}</div><span class="task-actions">${pinBtn}${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${t.nodes.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},false)"><span class="foldchev">▾</span>节点 ${ndone}/${t.nodes.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">暂无节点 · 待细化分工</li>'}</ul></div></div>`
     });
     h+='</div></div></div>';
   });
@@ -1189,7 +1207,7 @@ function renderAdmin(list){
   tasks.slice().forEach(t=>{const owners=t.owners.map(mName).filter(Boolean).join('、')||'—';
     const badges=`<span class="pill ${t.status==='done'?'p-done':t.status==='todo'?'p-soon':'p-today'}">${S[t.status]||t.status}</span>${priDot(t.priority)}${pendingBadgeFor(t)}${cmtBadge(t)}${t.pinned?'<span class="tag">已置顶</span>':''}${t.lock?lockPill(t):''}`;
     const meta=['<span>'+esc(t.category||'其他')+'</span>','<span>主办 '+esc(owners)+'</span>','<span>'+(t.due_date?'截止 '+esc(dueDateText(t.due_date)):'未设截止')+'</span>',t.status==='done'&&t.completed_at?'<span>完成 '+fmtTime(t.completed_at)+'</span>':'','<span>'+t.nodes.length+'个节点</span>'].filter(Boolean).join('');
-    h+=`<div class="atask" data-task="${t.id}"><div class="a-main"><div class="a-badges">${badges}</div><div class="a-title" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})">${esc(t.title)}</div><div class="a-meta">${meta}</div></div><div class="a-ops"><button type="button" class="mini ${t.pinned?'pri':'ghost'}" aria-pressed="${!!t.pinned}" onclick="togglePin(${t.id},${!t.pinned})">${t.pinned?'取消置顶':'置顶'}</button><button type="button" class="mini ghost" onclick="openTask(${t.id})">编辑</button><button type="button" class="mini danger" onclick="delTask(${t.id},this)">删除</button></div></div>`});
+    h+=`<div class="atask" data-task="${t.id}">${batchCell(t.id)}<div class="a-main"><div class="a-badges">${badges}</div><div class="a-title" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})">${esc(t.title)}</div><div class="a-meta">${meta}</div></div><div class="a-ops"><button type="button" class="mini ${t.pinned?'pri':'ghost'}" aria-pressed="${!!t.pinned}" onclick="togglePin(${t.id},${!t.pinned})">${t.pinned?'取消置顶':'置顶'}</button><button type="button" class="mini ghost" onclick="openTask(${t.id})">编辑</button><button type="button" class="mini danger" onclick="delTask(${t.id},this)">删除</button></div></div>`});
   h+='<div class="sec" style="margin-top:24px"><span class="sec-t">成员管理</span><span class="tag">邮箱 / 口令 / 启用</span></div>';
   const activeN=DATA.members.filter(m=>m.active!==false).length;
   h+='<div class="atask"><div class="ttl">共 '+DATA.members.length+' 人（启用 '+activeN+' 人）</div><div class="a-ops"><button class="mini ghost" onclick="openMember()">+ 添加成员</button></div></div>';
@@ -1285,9 +1303,43 @@ function onSearch(v){clearTimeout(SEARCH_T);SEARCH_T=setTimeout(()=>{const nv=(v
 function clearSearch(){QUERY='';const el=document.getElementById('q');if(el)el.value='';saveFilters();render();softIn()}
 function flashTask(id){const el=document.querySelector('#app [data-task="'+id+'"]');if(!el)return;const r=el.getBoundingClientRect();if(r.top<0||r.bottom>window.innerHeight)try{el.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(e){}el.classList.add('just-done');setTimeout(()=>el.classList.remove('just-done'),1150)}
 function togglePin(id,pinned){api('/api/task/pin',{method:'POST',body:JSON.stringify({id,pinned})}).then(()=>load(true)).then(()=>{toast(pinned?'已置顶到最前':'已取消置顶');flashTask(id)}).catch(showError)}
+// ===== E1 批量模式（仅负责人；仅看板/管理视图；逐条调既有端点，不新增服务端批量接口）=====
+let BATCH={on:false,sel:new Set()},BATCH_BUSY=false;
+function batchCell(id){if(!BATCH.on||ROLE!=='boss')return '';const t=(DATA&&DATA.tasks||[]).find(x=>+x.id===+id)||{};return `<label class="batchcell" title="选择这项"><input type="checkbox" class="batchck" aria-label="选择任务：${esc(t.title||'')}"${BATCH.sel.has(+id)?' checked':''} onchange="batchToggle(${id},this.checked)"></label>`}
+function batchVisible(){return ROLE==='boss'&&(VIEW==='board'||VIEW==='admin')}
+function toggleBatchMode(){if(ROLE!=='boss')return;if(!batchVisible()){toast('批量操作只在「看板」「管理」视图可用');return}BATCH.on=!BATCH.on;if(!BATCH.on)BATCH.sel.clear();syncBatchBar();render();softIn();toast(BATCH.on?'批量模式：勾选任务后统一推进 / 置顶 / 删除':'已退出批量模式')}
+function batchToggle(id,on){const k=+id;if(on)BATCH.sel.add(k);else BATCH.sel.delete(k);syncBatchBar()}
+function syncBatchBar(){const bar=document.getElementById('batchBar'),btn=document.getElementById('btnBatch');
+  if(btn){btn.style.display=batchVisible()?'':'none';btn.classList.toggle('pri',BATCH.on);btn.setAttribute('aria-pressed',String(!!BATCH.on));btn.textContent=BATCH.on?'批量（已开）':'批量'}
+  if(!bar)return;bar.style.display=(BATCH.on&&batchVisible())?'flex':'none';
+  const c=document.getElementById('batchCount');if(c)c.textContent='已选 '+BATCH.sel.size+' 项';
+  const dis=BATCH.sel.size===0||BATCH_BUSY;['batchAdvDoing','batchAdvReview','batchPin','batchDel'].forEach(k=>{const b=document.getElementById(k);if(b)b.disabled=dis})}
+function exitBatch(){BATCH.on=false;BATCH.sel.clear();syncBatchBar();render();softIn()}
+function setBatchBusy(v){BATCH_BUSY=v;syncBatchBar()}
+// 并发上限 3 的简单工作池；单项失败不中断其余项
+function poolEach(ids,limit,fn){let i=0;const out=[];const worker=()=>{if(i>=ids.length)return Promise.resolve();const id=ids[i++];return Promise.resolve().then(()=>fn(id)).then(r=>{out.push(r);return worker()}).catch(e=>{out.push({id,error:(e&&e.message)||'失败'});return worker()})};return Promise.all(Array.from({length:Math.min(limit,ids.length)},worker)).then(()=>out)}
+function batchSelTasks(){return [...BATCH.sel].map(id=>(DATA&&DATA.tasks||[]).find(x=>+x.id===id)).filter(Boolean)}
+function batchAdvance(target){if(BATCH_BUSY)return;const want=target==='doing'?'todo':'doing';const all=batchSelTasks();if(!all.length)return toast('先勾选任务');
+  const go=all.filter(t=>t.status===want),skip=all.length-go.length;
+  if(!go.length)return toast('所选任务都不是「'+({todo:'待开始',doing:'进行中'})[want]+'」，已跳过 '+skip+' 项');
+  const label=target==='doing'?'进行中':'待验收';
+  const run=()=>{setBatchBusy(true);poolEach(go.map(t=>t.id),3,id=>api('/api/task/status',{method:'POST',body:JSON.stringify({id,status:target})}).then(d=>({id,pending:!!(d&&d.pending)&&!(d&&d.status===target)}))).then(res=>{setBatchBusy(false);
+    const fail=res.filter(r=>r.error).length,pend=res.filter(r=>r.pending&&!r.error).length,ok=res.length-fail-pend;
+    toast('成功 '+ok+' · 转审批 '+pend+' · 失败 '+fail+(skip?' · 跳过 '+skip:''));BATCH.sel.clear();load(true)}).catch(e=>{setBatchBusy(false);showError(e)})};
+  if(go.length>20)return askConfirm({title:'批量推进 '+go.length+' 项',body:'数量较多，建议分两三批处理以减少等待。现在一次推进全部？',okText:'一次推进'}).then(ok=>{if(ok)run()});
+  run()}
+function batchPin(){if(BATCH_BUSY)return;const all=batchSelTasks();if(!all.length)return toast('先勾选任务');
+  setBatchBusy(true);poolEach(all.map(t=>t.id),3,id=>api('/api/task/pin',{method:'POST',body:JSON.stringify({id,pinned:true})})).then(res=>{setBatchBusy(false);
+    const fail=res.filter(r=>r.error).length;toast('已置顶 '+(res.length-fail)+' · 失败 '+fail);BATCH.sel.clear();load(true)}).catch(e=>{setBatchBusy(false);showError(e)})}
+function batchDelete(){if(BATCH_BUSY)return;const all=batchSelTasks();if(!all.length)return toast('先勾选任务');
+  const head=all.slice(0,5).map(t=>'· '+t.title).join('\n');
+  askConfirm({title:'批量删除 '+all.length+' 项',body:'将删除下列任务及其全部节点，此操作不可撤销：\n'+head+(all.length>5?'\n…等共 '+all.length+' 项':''),okText:'删除',danger:true}).then(ok=>{if(!ok)return;
+    setBatchBusy(true);poolEach(all.map(t=>t.id),3,id=>api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(d=>({id,pending:!!(d&&d.pending)}))).then(res=>{setBatchBusy(false);
+      const fail=res.filter(r=>r.error).length,pend=res.filter(r=>r.pending&&!r.error).length,okN=res.length-fail-pend;
+      toast('删除 '+okN+' · 转审批 '+pend+' · 失败 '+fail);BATCH.sel.clear();load(true)}).catch(e=>{setBatchBusy(false);showError(e)})})}
 const NEXT={todo:'doing',doing:'review',review:'done'};
 function matchF(t){if(F.status&&t.status!==F.status)return false;if(F.cat&&(t.category||'')!==F.cat)return false;if(F.owner){const o=+F.owner;if(!((t.owners||[]).includes(o)||(t.collaborators||[]).includes(o)||t.nodes.some(n=>n.member_id===o)))return false;}return true;}
-function onFilter(){const o=document.getElementById('fOwner'),c=document.getElementById('fCat'),s=document.getElementById('fStatus');F.owner=o.value;F.cat=c.value;F.status=s.value;saveFilters();render();softIn();updateFilterSheetCount()}
+function onFilter(){const o=document.getElementById('fOwner'),c=document.getElementById('fCat'),s=document.getElementById('fStatus');F.owner=o.value;F.cat=c.value;F.status=s.value;BATCH.sel.clear();saveFilters();render();softIn();updateFilterSheetCount();syncBatchBar()}
 function onSort(){SORT=document.getElementById('fSort').value;saveFilters();render();softIn();updateFilterSheetCount()}
 // B1：手机端筛选弹层。状态唯一来源是工具栏 #fOwner/#fCat/#fStatus/#fSort，弹层里的 select 只是镜像；
 // 弹层内改动只在「应用」时写回，不做即时 render（避免手机端每选一项列表就跳）。
@@ -1319,7 +1371,7 @@ function applyFilterSheet(){
   const o=_fsel('fOwner'),c=_fsel('fCat'),s=_fsel('fStatus'),srt=_fsel('fSort');
   if(o)o.value=F.owner;if(c)c.value=F.cat;if(s)s.value=F.status;
   if(sr&&srt){srt.value=sr.value;SORT=sr.value}
-  saveFilters();closeBox('mFilter');render();softIn();updateFilterSheetCount()
+  saveFilters();BATCH.sel.clear();closeBox('mFilter');render();softIn();updateFilterSheetCount();syncBatchBar()
 }
 function resetFilterSheet(){
   const so=_fsel('sf_owner'),sc=_fsel('sf_cat'),ss=_fsel('sf_status'),sr=_fsel('sf_sort');
@@ -1472,6 +1524,8 @@ function openDetail(id,fromUnread,fromAssign,synced,noFocus){
   const doneN=t.nodes.filter(n=>n.done).length;const pg=t.nodes.length?Math.round(doneN/t.nodes.length*100):0;
   const canPri=ROLE==='boss'||(t.owners||[]).includes(DATA.me);
   const canEdit=ROLE==='boss'||(t.owners||[]).includes(DATA.me);
+ // E6：负责人都能复制；主办人只能复制自己主办的任务（复制不会产生权限提升，副本仍走发布审批）
+ const canCopy=ROLE==='boss'||(t.owners||[]).includes(DATA.me);
   const canNext=!!(NEXT[t.status]&&!isClosing(t)&&(NEXT[t.status]==='done'?canEdit:(ROLE==='boss'||isParticipant(t))));
   let h='<div class="box-hd"><div class="bh-main"><h3 id="detailTitle">'+(t.pinned?'★ ':'')+esc(t.title)+'</h3></div><button type="button" class="close" aria-label="关闭任务详情" onclick="closeBox(\'mDetail\')">✕ 关闭</button></div><div class="box-bd">';
   h+=`<div class="dmeta"><span class="pill ${t.status==='done'?'p-done':t.status==='todo'?'p-soon':'p-today'}">${stMap[t.status]||t.status}</span>${priDot(t.priority)}${pendingBadgeFor(t)}<span class="pill p-soon">${t.ttype==='collab'?'协作':'独立'}</span>${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}${lockPill(t)}${t.category?`<span class="tag">${esc(t.category)}</span>`:''}</div>`;
@@ -1486,7 +1540,7 @@ function openDetail(id,fromUnread,fromAssign,synced,noFocus){
   h+='<div class="cmtadd"><textarea id="cmtInput" class="cmtin" rows="1" maxlength="5000" aria-label="补充说明或沟通内容" placeholder="补充说明 / 沟通这条事项（Enter 发送，Shift+Enter 换行）"></textarea><button id="cmtSend" class="mini pri" onclick="addComment('+t.id+')">发送</button></div>';
   h+='<div id="cmtList" class="cmtlist" aria-live="polite"><div class="ddesc-empty">加载…</div></div>';
   h+='<div class="dsec">动态记录</div><div id="actList" class="actlist"><div class="ddesc-empty">加载…</div></div>';
-  h+=`</div><div class="box-ft dfoot">${canNext?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${canEdit?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${canEdit?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}</div>`;
+  h+=`</div><div class="box-ft dfoot">${canNext?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${canEdit?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${canCopy?`<button class="ghost" onclick="closeBox('mDetail');openTask(null,${t.id})">⧉ 复制为新任务</button>`:''}${canEdit?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}</div>`;
   document.getElementById('mDetailBox').innerHTML=h;
   // V1.16：详情已在打开状态时切换到另一条事项，重播一次弹层入场，避免内容“瞬变”
   const _mDetail=document.getElementById('mDetail'),_mDetailBox=document.getElementById('mDetailBox');
@@ -1579,19 +1633,22 @@ function optMembers(){return (DATA.members||[]).filter(m=>m.active!==false)}
 // A6：原生日期控件显示格式由浏览器决定（中文环境可能显示 01/02/2027），因此不改控件本身，
 // 只补中文回显（含星期）+ 常用快捷日期；「本周五/下周一」若今天就是该星期则取下一天，避免选出过去日期
 function weekdayCN(d){if(!d)return '';const dt=new Date(String(d).slice(0,10)+'T00:00:00');return isNaN(dt.getTime())?'':'周'+'日一二三四五六'[dt.getDay()]}
-function dueEcho(){const el=document.getElementById('t_due_echo');const v=t_due?t_due.value:'';if(el)el.textContent=v?('已选：'+v+'（'+weekdayCN(v)+'）'):'未设截止'}
+function dueEcho(inherit){const el=document.getElementById('t_due_echo');const v=t_due?t_due.value:'';if(el)el.textContent=v?('已选：'+v+'（'+weekdayCN(v)+'）'):'未设截止';
+  // E3：任务截止变化时，把「没手动改过」的节点截止一起带上（手动改过的不覆盖）
+  if(!inherit)return;const box=document.getElementById('tNodes');if(box)box.querySelectorAll('.nrow').forEach(r=>{const d=r.querySelector('.ndue');if(d&&r.dataset.touched!=='1'&&d.value!==v)d.value=v})}
 function setDueQuick(k){const base=new Date(((DATA&&DATA.today)||new Date().toISOString().slice(0,10))+'T00:00:00');let d=null;
   if(k===0||k===1){d=new Date(base);d.setDate(d.getDate()+k)}
   else if(k==='fri'){d=new Date(base);d.setDate(d.getDate()+(((5-d.getDay())%7+7)%7||7))}
   else if(k==='mon'){d=new Date(base);d.setDate(d.getDate()+(((1-d.getDay())%7+7)%7||7))}
-  t_due.value=d?(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')):'';dueEcho()}
-function nodeRowForm(nd,ms){return `<div class="nrow" data-nid="${nd.id||''}"><input type="text" class="nname" aria-label="节点名称" placeholder="节点名称，如：联系供应商" value="${esc(nd.name||'')}"><select class="nmem" aria-label="节点执行人">${memSelect(nd.member_id,ms)}</select><input type="date" class="ndue" aria-label="节点截止日期" value="${nd.due_date||''}"><input type="hidden" class="ndone" value="${nd.done?'true':'false'}"><button class="mini" type="button" aria-label="删除节点" onclick="killNode(this,${nd.id||0})">✕</button></div>`}
+  t_due.value=d?(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')):'';dueEcho(true)}
+function nodeRowForm(nd,ms){return `<div class="nrow" data-nid="${nd.id||''}" data-touched="${nd.due_date?'1':'0'}"><input type="text" class="nname" aria-label="节点名称" placeholder="节点名称，如：联系供应商" value="${esc(nd.name||'')}"><select class="nmem" aria-label="节点执行人">${memSelect(nd.member_id,ms)}</select><input type="date" class="ndue" aria-label="节点截止日期" value="${nd.due_date||''}" onchange="this.closest('.nrow').dataset.touched='1'"><input type="hidden" class="ndone" value="${nd.done?'true':'false'}"><button class="mini" type="button" aria-label="删除节点" onclick="killNode(this,${nd.id||0})">✕</button></div>`}
 function killNode(btn,nidv){const row=btn.closest('.nrow');if(nidv){const cur=t_ndel.value?t_ndel.value.split(','):[];cur.push(nidv);t_ndel.value=cur.join(',')}row.remove()}
-function addNode(){const d=document.getElementById('t_due');tNodes.insertAdjacentHTML('beforeend',nodeRowForm({due_date:d?d.value:''}))}
+function addNode(){tNodes.insertAdjacentHTML('beforeend',nodeRowForm({}));dueEcho(true)}
 function linkRowForm(l){l=l||{};return `<div class="lrow"><input type="text" class="lname" aria-label="链接名称" placeholder="名称，如：场地报价单" value="${esc(l.name||'')}"><input type="url" class="lurl" aria-label="链接地址" placeholder="https://…（粘贴链接）" value="${esc(l.url||'')}"><button class="mini" type="button" aria-label="删除链接" onclick="this.closest('.lrow').remove()">✕</button></div>`}
 function addLink(){tLinks.insertAdjacentHTML('beforeend',linkRowForm({}))}
-function openTask(id){t_msg.textContent='';nid=0;t_ndel.value='';TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;
+function openTask(id,copyId){t_msg.textContent='';nid=0;t_ndel.value='';TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_SUBMITTING=false;
   const t=id?DATA.tasks.find(x=>x.id===id):null;if(id&&!t){showError('任务不存在或已删除');return}
+  const cp=copyId?(DATA.tasks||[]).find(x=>+x.id===+copyId):null;
   const seq=++TASK_OPEN_SEQ;
   if(TASK_LOCK)releaseTaskLock();else clearTaskLock();
   if(id){
@@ -1599,20 +1656,32 @@ function openTask(id){t_msg.textContent='';nid=0;t_ndel.value='';TASK_SUBMIT_KEY
       if(seq!==TASK_OPEN_SEQ){api('/api/task/lock/release',{method:'POST',body:JSON.stringify({task_id:id,token:d.token})}).catch(()=>{});return;}
       clearTaskLock();TASK_LOCK={task_id:id,token:d.token,expires_at:d.expires_at};TASK_LOCK_EXPIRES_AT=lockExpiry(d.expires_at);TASK_LOCK_LAST_HEARTBEAT=Date.now();startTaskLockWatch();buildTaskForm(t,id);
     }).catch(e=>{if(seq!==TASK_OPEN_SEQ)return;if(e.code==='LOCKED'){const who=(e.lock&&e.lock.holder_name)||'他人';askAlert({title:'该任务正在被编辑',body:esc(who)+' 正在编辑这个任务，为避免互相覆盖，请等他关闭编辑后再试。'});}else showError(e.message||'无法打开任务');});
-  }else buildTaskForm(null,0);
+  }else buildTaskForm(null,0,cp);
 }
-function buildTaskForm(t,id){
+function buildTaskForm(t,id,copyFrom){
   let ms=optMembers().slice();
-  if(t){const ids=new Set([...(t.owners||[]),...(t.collaborators||[]),...t.nodes.map(n=>n.member_id)]);(DATA.members||[]).forEach(m=>{if(m.active===false&&ids.has(m.id)&&!ms.some(x=>x.id===m.id))ms.push(m)});}
+  const src=t||copyFrom;
+  if(src){const ids=new Set([...(src.owners||[]),...(src.collaborators||[]),...(src.nodes||[]).map(n=>n.member_id)]);(DATA.members||[]).forEach(m=>{if(m.active===false&&ids.has(m.id)&&!ms.some(x=>x.id===m.id))ms.push(m)});}
   t_owner.innerHTML=ms.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('');
   t_collab.innerHTML=ms.map(m=>`<label class="chip"><input type="checkbox" value="${m.id}">${esc(m.name)}${m.active===false?'（已停用）':''}</label>`).join('');
   t_collab.querySelectorAll('input').forEach(i=>i.onchange=e=>e.target.closest('.chip').classList.toggle('on',e.target.checked));
   if(t){const owner=t.owners[0]||(ms[0]&&ms[0].id);const knownCollab=new Set([...(t.collaborators||[]),...(t.owners||[]).slice(1)]);mtTitle.textContent='编辑任务';t_id.value=id;t_title.value=t.title;t_cat.value=t.category||'其他';t_pri.value=t.priority||'中';t_st.value=t.status;t_due.value=t.due_date||'';t_owner.value=owner;
     t_collab.querySelectorAll('input').forEach(i=>{const v=+i.value;if(v!==+owner&&knownCollab.has(v)){i.checked=true;i.closest('.chip').classList.add('on')}});
     tNodes.innerHTML=t.nodes.map(n=>nodeRowForm(n,ms)).join('');t_desc.value=t.description||'';tLinks.innerHTML=(t.links||[]).map(linkRowForm).join('');
+  }else if(copyFrom){
+    // E6：复制为新任务——标题加「（副本）」，状态待开始，截止清空，节点只复制名称与执行人（截止与完成状态清空）
+    const owner=(copyFrom.owners||[])[0]||(ms[0]&&ms[0].id);const knownCollab=new Set([...(copyFrom.collaborators||[]),...(copyFrom.owners||[]).slice(1)]);
+    mtTitle.textContent='复制为新任务';t_id.value='';t_title.value=(copyFrom.title||'')+'（副本）';t_cat.value=copyFrom.category||'其他';t_pri.value=copyFrom.priority||'中';t_st.value='todo';t_due.value='';t_owner.value=owner;
+    t_collab.querySelectorAll('input').forEach(i=>{const v=+i.value;if(v!==+owner&&knownCollab.has(v)){i.checked=true;i.closest('.chip').classList.add('on')}});
+    tNodes.innerHTML=(copyFrom.nodes||[]).map(n=>nodeRowForm({name:n.name,member_id:n.member_id,due_date:'',done:false},ms)).join('');
+    t_desc.value=copyFrom.description||'';tLinks.innerHTML=(copyFrom.links||[]).map(linkRowForm).join('');
   }else{const bossF=ROLE==='boss';mtTitle.textContent=bossF?'发起 / 分派工作':'发起工作';t_id.value='';t_title.value='';t_cat.value='后勤';t_pri.value='中';t_st.value='todo';t_due.value=addday(DATA.today,3);if(bossF){if(ms[0])t_owner.value=ms[0].id}else{if(ms.some(m=>m.id===DATA.me))t_owner.value=DATA.me;else if(ms[0])t_owner.value=ms[0].id}tNodes.innerHTML='';t_desc.value='';tLinks.innerHTML='';}
   dueEcho();
   const isEdit=!!t;
+  // E4：新建/复制态不允许直接选「已完成」（完结须走节点勾选或审批）；编辑态放开
+  const doneOpt=t_st.querySelector('option[value="done"]');if(doneOpt)doneOpt.disabled=!isEdit;
+  // E2：「保存并再添一条」只在新建态出现
+  const smBtn=document.getElementById('t_save_more');if(smBtn)smBtn.style.display=isEdit?'none':'';
   // V1.16：成员编辑已有任务时，成员关系（主办 / 协作 / 节点执行人）锁定——
   // 否则可删掉协作人、把别人的节点改派给自己，让任务变成“只涉本人”后直接完结，绕过负责人审批。
   const addNodeBtn=document.querySelector('#mTask button[onclick="addNode()"]');
@@ -1631,7 +1700,7 @@ function buildTaskForm(t,id){
   openBox('mTask');
   TASK_FORM_SNAP=taskFormJSON();
 }
-function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();if(!title){t_msg.textContent='请填写任务标题';return}
+function saveTask(keepOpen){if(TASK_SUBMITTING)return;const title=t_title.value.trim();if(!title){t_msg.textContent='请填写任务标题';return}
   const owner=+t_owner.value;const collab=[...t_collab.querySelectorAll('input:checked')].map(i=>+i.value).filter(x=>x!==owner);
   if(!owner){t_msg.textContent='请选择启用的负责人';return}
   const nodes=[...tNodes.querySelectorAll('.nrow')].map(r=>({id:+r.dataset.nid||null,name:r.querySelector('.nname').value.trim(),member_id:+r.querySelector('.nmem').value,due_date:r.querySelector('.ndue').value||null,done:r.querySelector('.ndone')?r.querySelector('.ndone').value==='true':false})).filter(n=>n.name);
@@ -1646,7 +1715,17 @@ function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();i
   if(isEdit){if(!TASK_LOCK||TASK_LOCK_LOST||TASK_LOCK.task_id!==isEdit){markTaskLockLost(new Error('编辑权已失效'));return}body.id=isEdit;body.node_delete=(t_ndel.value?t_ndel.value.split(','):[]).map(Number).filter(Boolean);body.lock_token=TASK_LOCK.token}
   const payload=JSON.stringify(body);if(TASK_SUBMIT_BODY!==payload){TASK_SUBMIT_BODY=payload;TASK_SUBMIT_KEY=newKey()}
   const key=TASK_SUBMIT_KEY;TASK_SUBMITTING=true;const sb=document.getElementById('t_save');if(sb){sb.disabled=true;sb.textContent='保存中…'}
-  api(isEdit?'/api/task/update':'/api/task/add',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(d=>{clearTaskLock();TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';TASK_FORM_SNAP='';closeBox('mTask');if(d&&d.pending){if(d.kind==='complete')askAlert({title:'已提交完结申请',body:'其他修改已保存。该任务涉及其他同事，完结需负责人审核批准后生效。可在「我的申请」里查看进度。'});else askAlert({title:'已提交发布申请',body:'该工作涉及其他同事，需负责人审核批准后自动发布。可在「我的申请」里查看进度。'})}load()}).catch(e=>{if(e.code==='LOCK_LOST'||e.code==='LOCKED')markTaskLockLost(e);else showError(e.message||'保存失败')}).finally(()=>{TASK_SUBMITTING=false;const b=document.getElementById('t_save');if(b){b.disabled=TASK_LOCK_LOST;b.textContent=isEdit?(ROLE==='boss'?'保存并分派':'保存修改'):(ROLE==='boss'?'保存并分派':'提交发布')}})}
+  api(isEdit?'/api/task/update':'/api/task/add',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(d=>{
+    clearTaskLock();TASK_SUBMIT_KEY='';TASK_SUBMIT_BODY='';
+    // E2：新建态「保存并再添一条」——保留类别/优先级/主办/协作，清空本次填写内容，不关闭弹层
+    if(keepOpen&&!isEdit){
+      TASK_FORM_SNAP='';t_msg.textContent='';
+      t_title.value='';t_due.value='';t_desc.value='';tNodes.innerHTML='';tLinks.innerHTML='';t_ndel.value='';
+      t_st.value='todo';dueEcho();t_title.focus();TASK_FORM_SNAP=taskFormJSON();
+      toast('已保存，请继续填写下一条');
+      load();return;
+    }
+    TASK_FORM_SNAP='';closeBox('mTask');if(d&&d.pending){if(d.kind==='complete')askAlert({title:'已提交完结申请',body:'其他修改已保存。该任务涉及其他同事，完结需负责人审核批准后生效。可在「我的申请」里查看进度。'});else askAlert({title:'已提交发布申请',body:'该工作涉及其他同事，需负责人审核批准后自动发布。可在「我的申请」里查看进度。'})}load()}).catch(e=>{if(e.code==='LOCK_LOST'||e.code==='LOCKED')markTaskLockLost(e);else showError(e.message||'保存失败')}).finally(()=>{TASK_SUBMITTING=false;const b=document.getElementById('t_save');if(b){b.disabled=TASK_LOCK_LOST;b.textContent=isEdit?(ROLE==='boss'?'保存并分派':'保存修改'):(ROLE==='boss'?'保存并分派':'提交发布')}})}
 function delTask(id,btn){const t=(DATA&&DATA.tasks||[]).find(x=>+x.id===+id);const tip=ROLE==='boss'?'确定删除该任务及其所有节点？此操作不可撤销。':'确定删除该任务及其所有节点？若任务涉及其他同事，将转为提交删除申请，负责人批准后生效。';
   askConfirm({title:'删除任务 · '+((t&&t.title)||''),body:tip,okText:'删除',danger:true}).then(ok=>{if(!ok)return;if(btn)btn.disabled=true;api('/api/task/delete',{method:'POST',body:JSON.stringify({id})}).then(d=>{if(d&&d.pending)return askAlert({title:'已提交删除申请',body:'该任务涉及其他协作人，已提交删除申请，待负责人审核批准后生效。'}).then(()=>load());return load()}).catch(e=>{if(btn)btn.disabled=false;showError(e.message)})})}
 

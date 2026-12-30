@@ -2927,6 +2927,218 @@ def main():
                 det74 = f"{type(e).__name__}: {str(e)[:400]}"
             record("UI-74", "D7 详情信息栅格：桌面单行 3–4 项、手机两列", ok74, det74, "low")
 
+            # ---- UI-75：E1 批量操作（负责人 · 看板；逐条端点、跳过不可推进项、不产生审批） ----
+            ok75, det75 = False, ""
+            made75 = []
+            try:
+                bt75 = api_login(BASE, "负责人", "boss-code")
+                today75 = api(BASE, "/api/bootstrap", None, token=bt75)[1]["today"]
+                for i in (1, 2):
+                    st75, js75 = api(BASE, "/api/task/add", {"title": f"QA-V117-批量-{i}", "owners": [2], "due_date": today75,
+                                                             "nodes": [{"name": "确认", "member_id": 2, "due_date": today75}]}, token=bt75)
+                    made75.append(js75.get("task_id"))
+                c75 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p75 = c75.new_page(); attach(p75, "v117-batch")
+                p75.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p75, "负责人", "boss-code")
+                wait_app(p75, "负责人视图")
+                close_setup_if_open(p75, "boss-75")
+                click_view(p75, "board"); p75.wait_for_timeout(500)
+                vis_before = p75.evaluate("() => {const b=document.getElementById('btnBatch'); return b?getComputedStyle(b).display:'none'}")
+                p75.locator("#btnBatch").click(); p75.wait_for_timeout(400)
+                bar_on = p75.evaluate("() => getComputedStyle(document.getElementById('batchBar')).display==='flex'")
+                # 勾选：两条新建的待开始 + 一条已完成的（应被跳过）
+                done_id = p75.evaluate("() => {const t=DATA.tasks.find(x=>x.status==='done'); return t?t.id:null}")
+                p75.evaluate("""(ids) => { ids.forEach(id=>{ const ck=document.querySelector('.task[data-task="'+id+'"] .batchck'); if(ck){ck.checked=true; ck.dispatchEvent(new Event('change',{bubbles:true}))} }); }""", made75)
+                if done_id:
+                    p75.evaluate("""(id) => { const ck=document.querySelector('.task[data-task="'+id+'"] .batchck'); if(ck){ck.checked=true; ck.dispatchEvent(new Event('change',{bubbles:true}))} }""", done_id)
+                cnt_txt = p75.inner_text("#batchCount")
+                p75.locator("#batchAdvDoing").click()
+                p75.wait_for_timeout(2600)
+                st75 = {t["id"]: t["status"] for t in api(BASE, "/api/bootstrap", None, token=bt75)[1]["tasks"]}
+                approvals = api(BASE, "/api/bootstrap", None, token=bt75)[1].get("approvals", [])
+                appr_n = len([a for a in approvals if a.get("status") == "pending" and a.get("task_id") in made75])
+                toast_txt = p75.evaluate("() => {const t=document.querySelector('.toast,#toast'); return t?t.textContent:''}")
+                c75.close()
+                moved = all(st75.get(i) == "doing" for i in made75)
+                ok75 = (vis_before != "none") and bar_on and cnt_txt.strip().endswith("3 项") and moved and appr_n == 0
+                det75 = f"btn={vis_before} bar={bar_on} cnt={cnt_txt} status={[st75.get(i) for i in made75]} appr={appr_n} toast={toast_txt[:60]}"
+            except Exception as e:  # noqa: BLE001
+                det75 = f"{type(e).__name__}: {str(e)[:400]}"
+            finally:
+                for tid in made75:
+                    try:
+                        api(BASE, "/api/task/delete", {"id": tid}, token=api_login(BASE, "负责人", "boss-code"))
+                    except Exception:
+                        pass
+            record("UI-75", "E1 批量推进：仅负责人+看板可见入口、批量条出现、勾 3 项推进后 2 项转进行中且已完成的被跳过、不产生审批", ok75, det75, "high")
+
+            # ---- UI-76：E2 保存并再添一条（新建态显示；保存后弹层不关、标题清空、类别保留、焦点回标题） ----
+            ok76, det76 = False, ""
+            made76 = []
+            try:
+                bt76 = api_login(BASE, "负责人", "boss-code")
+                c76 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p76 = c76.new_page(); attach(p76, "v117-savemore")
+                p76.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p76, "负责人", "boss-code")
+                wait_app(p76, "负责人视图")
+                close_setup_if_open(p76, "boss-76")
+                p76.evaluate("() => { if(window.MODAL_STACK&&MODAL_STACK.length) closeBox(modalTop()); openTask(0); }")
+                p76.wait_for_selector("#mTask.on", timeout=10000); p76.wait_for_timeout(400)
+                more_vis = p76.evaluate("() => {const b=document.getElementById('t_save_more'); return b?getComputedStyle(b).display:'none'}")
+                p76.locator("#t_title").fill("QA-V117-再添一条")
+                p76.locator("#t_cat").select_option("会务")
+                p76.locator("#t_save_more").click()
+                p76.wait_for_timeout(2200)
+                state76 = p76.evaluate("""() => ({open:document.getElementById('mTask').classList.contains('on'),
+                  title:document.getElementById('t_title').value, cat:document.getElementById('t_cat').value,
+                  focus:document.activeElement?document.activeElement.id:'', hint:document.getElementById('t_node_hint')?document.getElementById('t_node_hint').textContent:''})""")
+                tasks76 = api(BASE, "/api/bootstrap", None, token=bt76)[1]["tasks"]
+                hit = [t for t in tasks76 if t["title"] == "QA-V117-再添一条"]
+                made76 = [t["id"] for t in hit]
+                # 编辑态不显示
+                if made76:
+                    p76.evaluate("(id) => { closeBox('mTask'); openTask(id); }", made76[0])
+                    p76.wait_for_selector("#mTask.on", timeout=10000); p76.wait_for_timeout(700)
+                    edit_more = p76.evaluate("() => {const b=document.getElementById('t_save_more'); return b?getComputedStyle(b).display:'none'}")
+                else:
+                    edit_more = "n/a"
+                c76.close()
+                ok76 = (more_vis != "none" and state76["open"] and state76["title"] == "" and state76["cat"] == "会务"
+                        and state76["focus"] == "t_title" and len(made76) == 1 and edit_more == "none")
+                det76 = f"more={more_vis} state={state76} created={made76} editMore={edit_more}"
+            except Exception as e:  # noqa: BLE001
+                det76 = f"{type(e).__name__}: {str(e)[:400]}"
+            finally:
+                for tid in made76:
+                    try:
+                        api(BASE, "/api/task/delete", {"id": tid}, token=api_login(BASE, "负责人", "boss-code"))
+                    except Exception:
+                        pass
+            record("UI-76", "E2 保存并再添一条：新建态可见、保存后弹层不关/标题清空/类别保留/焦点回标题、生成 1 条任务；编辑态隐藏", ok76, det76, "medium")
+
+            # ---- UI-77：E3 节点截止继承任务截止（未手动改过的跟随，手动改过的不覆盖） ----
+            ok77, det77 = False, ""
+            try:
+                c77 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p77 = c77.new_page(); attach(p77, "v117-node-due")
+                p77.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p77, "负责人", "boss-code")
+                wait_app(p77, "负责人视图")
+                close_setup_if_open(p77, "boss-77")
+                p77.evaluate("() => { if(window.MODAL_STACK&&MODAL_STACK.length) closeBox(modalTop()); openTask(0); }")
+                p77.wait_for_selector("#mTask.on", timeout=10000); p77.wait_for_timeout(300)
+                r77 = p77.evaluate("""() => {
+                  const setDue=(v)=>{const d=document.getElementById('t_due');d.value=v;d.dispatchEvent(new Event('change',{bubbles:true}));};
+                  setDue('2027-01-05'); addNode();
+                  const row=document.querySelector('#tNodes .nrow'); const nd=row.querySelector('.ndue');
+                  const inherit1=nd.value;
+                  setDue('2027-01-06'); const inherit2=nd.value;
+                  nd.value='2027-01-07'; nd.dispatchEvent(new Event('change',{bubbles:true}));
+                  setDue('2027-01-08'); const manual=nd.value;
+                  return {inherit1, inherit2, manual, hint:(document.getElementById('t_node_hint')||{}).textContent||'', touched:row.dataset.touched};}""")
+                c77.close()
+                ok77 = (r77["inherit1"] == "2027-01-05" and r77["inherit2"] == "2027-01-06"
+                        and r77["manual"] == "2027-01-07" and r77["touched"] == "1" and "跟随任务截止" in r77["hint"])
+                det77 = str(r77)
+            except Exception as e:  # noqa: BLE001
+                det77 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-77", "E3 节点截止继承：任务截止变化时未手动改的节点自动跟随、手动改过的不覆盖、提示文案在位", ok77, det77, "medium")
+
+            # ---- UI-78：E4 新建禁用「已完成」，编辑放开 ----
+            ok78, det78 = False, ""
+            try:
+                c78 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p78 = c78.new_page(); attach(p78, "v117-doneopt")
+                p78.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p78, "负责人", "boss-code")
+                wait_app(p78, "负责人视图")
+                close_setup_if_open(p78, "boss-78")
+                p78.evaluate("() => { if(window.MODAL_STACK&&MODAL_STACK.length) closeBox(modalTop()); openTask(0); }")
+                p78.wait_for_selector("#mTask.on", timeout=10000); p78.wait_for_timeout(300)
+                new_dis = p78.evaluate("() => document.querySelector('#t_st option[value=\"done\"]').disabled")
+                tid78 = p78.evaluate("() => {const t=DATA.tasks.find(x=>x.status!=='done'); return t?t.id:null}")
+                p78.evaluate("(id) => { closeBox('mTask'); openTask(id); }", tid78)
+                p78.wait_for_selector("#mTask.on", timeout=10000)
+                p78.wait_for_function("() => !document.querySelector('#t_st option[value=\"done\"]').disabled", timeout=15000)
+                edit_dis = p78.evaluate("() => document.querySelector('#t_st option[value=\"done\"]').disabled")
+                c78.close()
+                ok78 = bool(new_dis) and (edit_dis is False)
+                det78 = f"newDisabled={new_dis} editDisabled={edit_dis}"
+            except Exception as e:  # noqa: BLE001
+                det78 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-78", "E4 新建/复制态不能直接选「已完成」，编辑态可选", ok78, det78, "medium")
+
+            # ---- UI-79：E5 手机管理页删除按钮为描边样式，点击弹确认含任务标题 ----
+            ok79, det79 = False, ""
+            try:
+                c79 = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai", is_mobile=True, has_touch=True, reduced_motion="reduce")
+                p79 = c79.new_page(); attach(p79, "v117-mob-del")
+                p79.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p79, "负责人", "boss-code")
+                wait_app(p79, "负责人视图")
+                close_setup_if_open(p79, "boss-79")
+                click_view(p79, "admin"); p79.wait_for_timeout(600)
+                btn79 = p79.locator(".a-ops button.danger").first
+                style79 = btn79.evaluate("e => {const s=getComputedStyle(e); return {bg:s.backgroundColor, border:s.borderTopWidth, color:s.color}}")
+                title79 = p79.evaluate("() => {const t=DATA.tasks[0]; return t?t.title:''}")
+                before79 = len(DIALOGS)
+                btn79.click()
+                got = accept_app_dialog(p79, "mob-del-79")
+                msg79 = " ".join(d["message"] for d in DIALOGS[before79:])
+                c79.close()
+                ok79 = (style79["bg"] in ("rgba(0, 0, 0, 0)", "transparent")) and float(style79["border"].replace("px", "")) >= 1 and got and (title79 in msg79)
+                det79 = f"style={style79} dlg={got} msg={msg79[:80]}"
+            except Exception as e:  # noqa: BLE001
+                det79 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-79", "E5 手机管理页删除按钮改描边（非实心红底），点击仍弹确认且文案含任务标题", ok79, det79, "low")
+
+            # ---- UI-84：E6 复制为新任务（新建态、标题带副本、状态待开始、截止与节点 due 全空、原任务不变） ----
+            ok84, det84 = False, ""
+            made84 = []
+            try:
+                bt84 = api_login(BASE, "负责人", "boss-code")
+                boot84 = api(BASE, "/api/bootstrap", None, token=bt84)[1]
+                src = next((t for t in boot84["tasks"] if t["nodes"] and t["status"] != "done"), None)
+                c84 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p84 = c84.new_page(); attach(p84, "v117-copy")
+                p84.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p84, "负责人", "boss-code")
+                wait_app(p84, "负责人视图")
+                close_setup_if_open(p84, "boss-84")
+                p84.evaluate("(id) => openDetail(id)", src["id"])
+                p84.wait_for_selector("#mDetail.on", timeout=10000); p84.wait_for_timeout(400)
+                has_btn = p84.locator("#mDetail button", has_text="复制为新任务").count() > 0
+                p84.locator("#mDetail button", has_text="复制为新任务").first.click()
+                p84.wait_for_selector("#mTask.on", timeout=10000); p84.wait_for_timeout(500)
+                f84 = p84.evaluate("""() => ({title:document.getElementById('t_title').value,
+                  st:document.getElementById('t_st').value, due:document.getElementById('t_due').value,
+                  ndues:[...document.querySelectorAll('#tNodes .ndue')].map(e=>e.value),
+                  ndone:[...document.querySelectorAll('#tNodes .ndone')].map(e=>e.value),
+                  big:document.getElementById('mtTitle')?document.getElementById('mtTitle').textContent:''})""")
+                p84.locator("#t_save").click()
+                p84.wait_for_timeout(2200)
+                boot84b = api(BASE, "/api/bootstrap", None, token=bt84)[1]
+                copy = [t for t in boot84b["tasks"] if t["title"] == src["title"] + "（副本）"]
+                made84 = [t["id"] for t in copy]
+                orig = next((t for t in boot84b["tasks"] if t["id"] == src["id"]), {})
+                copy_nodes_due_empty = bool(copy) and all((n.get("due_date") in (None, "")) for n in copy[0].get("nodes", []))
+                c84.close()
+                ok84 = (has_btn and f84["title"].endswith("（副本）") and f84["st"] == "todo" and f84["due"] == ""
+                        and all(x in ("", None) for x in f84["ndues"]) and all(x == "false" for x in f84["ndone"])
+                        and len(copy) == 1 and copy_nodes_due_empty and orig.get("title") == src["title"] and orig.get("status") == src["status"])
+                det84 = f"btn={has_btn} form={f84} copy={[(t['id'], t['status']) for t in copy]} orig={orig.get('title')}/{orig.get('status')}"
+            except Exception as e:  # noqa: BLE001
+                det84 = f"{type(e).__name__}: {str(e)[:400]}"
+            finally:
+                for tid in made84:
+                    try:
+                        api(BASE, "/api/task/delete", {"id": tid}, token=api_login(BASE, "负责人", "boss-code"))
+                    except Exception:
+                        pass
+            record("UI-84", "E6 复制为新任务：详情有入口、副本标题带「（副本）」、状态待开始、任务与节点截止全空、原任务不变", ok84, det84, "medium")
+
             browser.close()
     finally:
         save_results()
