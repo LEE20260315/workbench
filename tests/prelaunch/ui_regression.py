@@ -2408,6 +2408,162 @@ def main():
             record("UI-58", "A6 截止日期「明天/清除」快捷按钮生效、回显含星期、详情截止日期带（周X）",
                    ok58, det58, "medium")
 
+            # ===== 批次 B（V1.17）：手机首屏与信息密度 B1/B2/B3/B4 =====
+            # ---- UI-59：B1 手机端筛选收进弹层（桌面不受影响） ----
+            ok59, det59 = False, ""
+            try:
+                c59 = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                          is_mobile=True, has_touch=True, accept_downloads=True, reduced_motion="reduce")
+                p59 = c59.new_page(); attach(p59, "v117-filter-sheet")
+                p59.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p59, "负责人", "boss-code")
+                wait_app(p59, "负责人视图")
+                close_setup_if_open(p59, "boss-59")
+                p59.evaluate("() => setPeopleLayout('full')")
+                p59.wait_for_timeout(500)
+                v59 = p59.evaluate("""() => {
+                  const vis=e=>!!(e&&e.getClientRects().length);
+                  const fsel=[...document.querySelectorAll('#toolbar .fsel')].filter(vis).length;
+                  const btn=document.getElementById('btnFilterSheet');
+                  return {fselVis:fsel, btnVis:vis(btn), btnH:btn?Math.round(btn.getBoundingClientRect().height):0};
+                }""")
+                p59.click("#btnFilterSheet"); p59.wait_for_selector("#mFilter.on", timeout=10000); p59.wait_for_timeout(300)
+                p59.select_option("#sf_status", "doing"); p59.wait_for_timeout(200)
+                apply_txt = p59.inner_text("#flt_apply")
+                p59.click("#flt_apply"); p59.wait_for_timeout(500)
+                s59 = p59.evaluate("""() => {
+                  const vis=[...document.querySelectorAll('#app .task[data-task]')].map(e=>+e.getAttribute('data-task'));
+                  const exp=(typeof DATA!=='undefined'?DATA.tasks.filter(t=>matchQ(t)&&matchF(t)).map(t=>t.id):[]);
+                  return {
+                  closed:!document.getElementById('mFilter').classList.contains('on'),
+                  status:(typeof F!=='undefined'?F.status:null),
+                  rows:vis.length, expect:exp.length, expIds:exp,
+                  total:(typeof DATA!=='undefined'?DATA.tasks.length:-1),
+                  ls:(localStorage.getItem('wb_filters')||''),
+                  badge:(document.getElementById('fltn')||{}).textContent
+                }}""")
+                # 重置 → 应用 → 恢复全量
+                p59.click("#btnFilterSheet"); p59.wait_for_selector("#mFilter.on", timeout=10000); p59.wait_for_timeout(200)
+                p59.click("#mFilter button:has-text('重置')"); p59.wait_for_timeout(200)
+                p59.click("#flt_apply"); p59.wait_for_timeout(500)
+                r59 = p59.evaluate("""() => {const vis=[...document.querySelectorAll('#app .task[data-task]')].map(e=>+e.getAttribute('data-task'));
+                  const exp=DATA.tasks.filter(t=>matchQ(t)&&matchF(t)).map(t=>t.id);
+                  return {status:(typeof F!=='undefined'?F.status:null), ids:vis, expAll:exp,
+                  rows:vis.length, total:DATA.tasks.length,
+                  badge:(document.getElementById('fltn')||{}).textContent}}""")
+                c59.close()
+                c59d = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                           reduced_motion="reduce")
+                p59d = c59d.new_page(); attach(p59d, "v117-filter-desktop")
+                p59d.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p59d, "负责人", "boss-code")
+                wait_app(p59d, "负责人视图")
+                close_setup_if_open(p59d, "boss-59d")
+                d59 = p59d.evaluate("""() => {const vis=e=>!!(e&&e.getClientRects().length);
+                  return {fselVis:[...document.querySelectorAll('#toolbar .fsel')].filter(vis).length,
+                          btnVis:vis(document.getElementById('btnFilterSheet'))};}""")
+                c59d.close()
+                ok59 = (v59["fselVis"] == 0 and v59["btnVis"] and v59["btnH"] >= 44
+                        and ("项" in apply_txt) and s59["closed"] and s59["status"] == "doing"
+                        and s59["rows"] == s59["expect"] and s59["expect"] < s59["total"]
+                        and "doing" in s59["ls"] and s59["badge"] == "1"
+                        and r59["status"] == "" and set(r59["ids"]) == set(r59["expAll"]) and not r59["badge"]
+                        and d59["fselVis"] == 4 and not d59["btnVis"])
+                det59 = (f"mob={{fselVis:{v59['fselVis']},btn:{v59['btnVis']},{v59['btnH']}px,apply:'{apply_txt}'}} "
+                         f"after={{closed:{s59['closed']},status:{s59['status']},rows:{s59['rows']}/{s59['expect']}/{s59['total']},badge:{s59['badge']}}} "
+                         f"reset={{status:{r59['status']},rows:{r59['rows']}/{len(r59.get('expAll',[]))},ids:{r59['ids']},exp:{r59.get('expAll')},badge:{r59['badge']}}} desk={d59}")
+            except Exception as e:  # noqa: BLE001
+                det59 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-59", "B1 手机端筛选收进弹层：工具栏 4 个 select 隐藏、筛选按钮 ≥44px、应用生效并持久化、徽标计数、重置恢复、桌面端不变",
+                   ok59, det59, "high")
+
+            # ---- UI-60：B2 手机端导出 CSV 移入「⋯」菜单 ----
+            ok60, det60 = False, ""
+            try:
+                c60 = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                          is_mobile=True, has_touch=True, accept_downloads=True, reduced_motion="reduce")
+                p60 = c60.new_page(); attach(p60, "v117-more-export")
+                p60.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p60, "负责人", "boss-code")
+                wait_app(p60, "负责人视图")
+                close_setup_if_open(p60, "boss-60")
+                e60 = p60.evaluate("""() => {const vis=e=>!!(e&&e.getClientRects().length);
+                  const btn=[...document.querySelectorAll('#toolbar .mini.ghost')].find(b=>(b.getAttribute('onclick')||'').includes('exportCSV'));
+                  return {toolbarExport:vis(btn), mmExport:vis(document.getElementById('mmExport'))};}""")
+                p60.click("#btnMore"); p60.wait_for_timeout(300)
+                mm_vis = p60.evaluate("() => !!document.getElementById('mmExport').getClientRects().length")
+                dl_ok = False
+                try:
+                    with p60.expect_download(timeout=15000) as dl:
+                        p60.click("#mmExport")
+                    dl_ok = bool(dl.value.suggested_filename.endswith(".csv"))
+                except Exception:
+                    dl_ok = False
+                c60.close()
+                ok60 = (not e60["toolbarExport"]) and (not e60["mmExport"]) and mm_vis and dl_ok
+                det60 = f"toolbarExport={e60['toolbarExport']} mmClosed={e60['mmExport']} mmOpen={mm_vis} download={dl_ok}"
+            except Exception as e:  # noqa: BLE001
+                det60 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-60", "B2 手机端导出 CSV 收进「⋯」菜单：工具栏按钮隐藏、菜单项可见并触发下载", ok60, det60, "medium")
+
+            # ---- UI-61：B3 手机端统计块压成一行 ----
+            ok61, det61 = False, ""
+            try:
+                c61 = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                          is_mobile=True, has_touch=True, reduced_motion="reduce")
+                p61 = c61.new_page(); attach(p61, "v117-stats")
+                p61.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p61, "负责人", "boss-code")
+                wait_app(p61, "负责人视图")
+                close_setup_if_open(p61, "boss-61")
+                pw_h = p61.evaluate("""() => {const e=document.querySelector('.pw-stats'); if(!e)return 0;
+                  const r=e.getBoundingClientRect(); return Math.round(r.height);}""")
+                pw_dbg = p61.evaluate("""() => {const e=document.querySelector('.pw-stats'); if(!e)return {};
+                  const k=e.firstElementChild; const cs=getComputedStyle(e); const ks=k?getComputedStyle(k):{};
+                  return {box:cs.display+'/'+cs.padding+'/'+cs.gridTemplateColumns, kid:(ks.display||'')+'/'+(ks.flexDirection||''),
+                          kidH:k?Math.round(k.getBoundingClientRect().height):0,
+                          bH:e.querySelector('b')?Math.round(e.querySelector('b').getBoundingClientRect().height):0,
+                          sH:e.querySelector('span')?Math.round(e.querySelector('span').getBoundingClientRect().height):0};}""")
+                p61.evaluate("() => setPeopleLayout('full')"); p61.wait_for_timeout(500)
+                s61 = p61.evaluate("""() => {const e=document.querySelector('.stats'); if(!e)return null;
+                  const r=e.getBoundingClientRect();
+                  const cells=[...e.querySelectorAll('div')].map(d=>({b:(d.querySelector('b')||{}).textContent,s:(d.querySelector('span')||{}).textContent,w:Math.round(d.getBoundingClientRect().width)}));
+                  return {h:Math.round(r.height), cells, lines:e.getBoundingClientRect().height>44};}""")
+                c61.close()
+                ok61 = (pw_h and pw_h <= 34) and bool(s61) and s61["h"] <= 44 and len(s61["cells"]) == 3 and all(c["b"] and c["s"] for c in s61["cells"])
+                det61 = f"pwStats={pw_h} dbg={pw_dbg} stats={s61['h'] if s61 else None} cells={s61['cells'] if s61 else None}"
+            except Exception as e:  # noqa: BLE001
+                det61 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-61", "B3 手机端统计块压缩：.stats ≤44px、.pw-stats ≤34px，三项数字与标签完整可见",
+                   ok61, det61, "high")
+
+            # ---- UI-62：B4 360×640 人员工具条精简且无溢出 ----
+            ok62, det62 = False, ""
+            try:
+                c62 = browser.new_context(viewport={"width": 360, "height": 640}, locale="zh-CN", timezone_id="Asia/Shanghai",
+                                          is_mobile=True, has_touch=True, reduced_motion="reduce")
+                p62 = c62.new_page(); attach(p62, "v117-360-toolbar")
+                p62.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p62, "负责人", "boss-code")
+                wait_app(p62, "负责人视图")
+                close_setup_if_open(p62, "boss-62")
+                p62.wait_for_timeout(600)
+                q62 = p62.evaluate("""() => {const bar=document.querySelector('.pw-bar'); const tb=document.getElementById('toolbar');
+                  const rst=document.querySelector('.pw-reset'); const lbl=rst?rst.querySelector('.lbl-l'):null;
+                  const over=(e)=>({sw:e.scrollWidth, cw:e.clientWidth});
+                  const kids=[...bar.querySelectorAll(':scope > *')].map(e=>({c:e.className, w:Math.round(e.getBoundingClientRect().width), r:Math.round(e.getBoundingClientRect().right)}));
+                  return {bar:over(bar), tb:over(tb), kids, resetW:rst?Math.round(rst.getBoundingClientRect().width):0,
+                          lblVis:!!(lbl&&lbl.getClientRects().length), bodyOver:document.documentElement.scrollWidth};}""")
+                c62.close()
+                ok62 = (q62["bar"]["sw"] <= q62["bar"]["cw"] + 1 and q62["tb"]["sw"] <= q62["tb"]["cw"] + 1
+                        and q62["bodyOver"] <= 360 + 1 and q62["resetW"] >= 40 and not q62["lblVis"]
+                        and all(k["r"] <= 360 for k in q62["kids"]))
+                det62 = f"bar={q62['bar']} toolbar={q62['tb']} resetW={q62['resetW']} lblVis={q62['lblVis']} docW={q62['bodyOver']} kids={q62['kids']}"
+            except Exception as e:  # noqa: BLE001
+                det62 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-62", "B4 360×640 人员工具条：恢复默认只留图标、工具条与卡墙无横向溢出、元素不出屏",
+                   ok62, det62, "medium")
+
             browser.close()
     finally:
         save_results()

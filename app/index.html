@@ -525,6 +525,9 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
 @media(pointer:coarse){.pw-order{display:flex}}
 /* A6：截止日期快捷选项与中文回显 */
 .datequick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+/* B1/B2：桌面端用工具栏常驻控件，手机端改由「筛选」弹层与「⋯」菜单承载 */
+#toolbar #btnFilterSheet{display:none}
+#moreMenu #mmExport{display:none}
 @media (prefers-reduced-motion:reduce){#app.soft-in,.panel-swap{animation:none}}
 @media (hover:none){
   .pinbtn{opacity:.9}
@@ -620,6 +623,34 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
   .pw-pills{height:26px;min-height:26px}
   .pw-urgwrap{min-height:44px}
   .datequick .mini{min-height:44px;flex:1 1 30%}
+
+  /* B1：手机端筛选收进弹层 */
+  #toolbar .fsel,#toolbar .qclear,#toolbar .qcount,#toolbar .tspacer{display:none}
+  #btnFilterSheet{display:none}
+  #toolbar #btnFilterSheet{display:inline-flex;align-items:center;gap:4px;height:auto;min-height:44px;flex:0 0 auto;padding:10px 12px}
+  .fltn{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;font-weight:700}
+  .fltn:empty{display:none}
+  #mFilter .fsel{display:block;width:100%;min-height:44px;margin:0 0 12px}
+  #mFilter label{margin-top:0}
+
+  /* B2：手机端导出 CSV 移入「⋯」菜单 */
+  #mmExport{display:flex}
+  #moreMenu #mmExport{display:flex}
+  #toolbar .mini.ghost[onclick="exportCSV()"]{display:none}
+
+  /* B3：手机端统计块压成一行 */
+  .stats{gap:10px;margin:6px 0 8px}
+  .stats>div{flex:0 1 auto;display:flex;align-items:baseline;gap:4px;background:transparent;border:none;padding:2px 0}
+  .stats b{font-size:17px;line-height:1.2}
+  .stats span{font-size:12px}
+  .pw-stats{padding:3px 0;margin:5px 0 4px;grid-template-columns:repeat(3,auto);justify-content:space-around;gap:6px}
+  .pw-stats>div{display:flex;flex-direction:row;align-items:baseline;justify-content:center;gap:3px;white-space:nowrap}
+  .pw-stats b{font-size:15px}
+  .pw-stats span{font-size:12px;margin-top:0}
+
+  /* B4：手机端「恢复默认」只留图标 */
+  .pw-reset .lbl-l{display:none}
+  .pw-reset{min-width:44px;height:auto;min-height:44px;padding:0}
 }
 </style>
 </head>
@@ -650,6 +681,7 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
 <div class="moremenu" id="moreMenu" role="menu" aria-label="更多操作" hidden>
   <div class="mm-who" id="mmWho"></div>
   <button type="button" class="mm-item" id="mmAdd" role="menuitem" onclick="mmGo(openMember)" style="display:none">👥 添加成员</button>
+  <button type="button" class="mm-item" id="mmExport" role="menuitem" onclick="mmGo(exportCSV)">⬇ 导出 CSV</button>
   <button type="button" class="mm-item" role="menuitem" onclick="mmGo(openSettings)">⚙ 个人设置</button>
   <button type="button" class="mm-item danger" role="menuitem" onclick="mmGo(logout)">⏻ 退出登录</button>
 </div>
@@ -669,6 +701,7 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
       <div class="rn" data-v="admin" id="rnAdmin" role="button" tabindex="0" onclick="setView('admin',this)" onkeydown="navKey(event,'admin')" style="display:none">管理</div>
     </div>
     <input id="q" class="q" type="search" aria-label="搜索任务、类别或成员" placeholder="搜索任务 / 类别 / 成员…" autocomplete="off">
+    <button type="button" class="mini ghost" id="btnFilterSheet" onclick="openFilterSheet()" aria-label="打开筛选">筛选<span class="fltn" id="fltn"></span></button>
     <select class="fsel" id="fOwner" aria-label="按相关人员筛选" onchange="onFilter()"><option value="">全部相关人员</option></select>
     <select class="fsel" id="fCat" aria-label="按类别筛选" onchange="onFilter()"><option value="">全部类别</option></select>
     <select class="fsel" id="fStatus" aria-label="按状态筛选" onchange="onFilter()"><option value="">全部状态</option><option value="todo">待开始</option><option value="doing">进行中</option><option value="review">待验收</option><option value="done">已完成</option></select>
@@ -761,6 +794,17 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
   <div style="margin:-4px 0 12px"><button type="button" class="mini ghost" id="btnCmtAllRead" onclick="markAllUnreadRead()" style="display:none">全部标为已读</button></div>
   <div id="unreadList"></div>
   </div>
+</div></div>
+
+<div class="modal" id="mFilter" role="dialog" aria-modal="true" aria-labelledby="fltTitle"><div class="box" style="max-width:460px">
+  <div class="box-hd"><div class="bh-main"><h3 id="fltTitle">筛选</h3></div><button type="button" class="close" aria-label="关闭筛选" onclick="closeBox('mFilter')">✕ 关闭</button></div>
+  <div class="box-bd">
+    <label>相关人员</label><select class="fsel" id="sf_owner"></select>
+    <label>类别</label><select class="fsel" id="sf_cat"></select>
+    <label>状态</label><select class="fsel" id="sf_status"><option value="">全部状态</option><option value="todo">待开始</option><option value="doing">进行中</option><option value="review">待验收</option><option value="done">已完成</option></select>
+    <label>任务排序</label><select class="fsel" id="sf_sort"><option value="pri">↕ 任务：按优先级</option><option value="due">↕ 任务：按截止</option><option value="new">↕ 任务：按最新</option></select>
+  </div>
+  <div class="box-ft"><button type="button" onclick="resetFilterSheet()">重置</button><button class="pri" id="flt_apply" onclick="applyFilterSheet()">应用</button></div>
 </div></div>
 
 <div class="modal" id="mMem" role="dialog" aria-modal="true" aria-labelledby="memTitle"><div class="box" style="max-width:440px">
@@ -986,7 +1030,7 @@ function renderPeopleWall(members,tasks,td){
   const ordered=orderedPeopleMembers(members,tasks,td);
   if(!ordered.length){app.innerHTML='<div class="empty">暂无启用成员</div>';return}
   if(!ordered.some(m=>m.id===PEOPLE_FOCUS_ID))PEOPLE_FOCUS_ID=ordered[0].id;
-  const sortSeg=`<div class="pw-seg" role="group" aria-label="人员排序方式"><button type="button" class="${PEOPLE_SORT_MODE==='manual'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='manual'}" onclick="setPeopleSort('manual')">我的顺序</button><button type="button" class="${PEOPLE_SORT_MODE==='risk'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='risk'}" onclick="setPeopleSort('risk')">按工作压力排</button></div><button type="button" class="mini ghost" onclick="resetPeopleOrder()">恢复默认</button>`;
+  const sortSeg=`<div class="pw-seg" role="group" aria-label="人员排序方式"><button type="button" class="${PEOPLE_SORT_MODE==='manual'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='manual'}" onclick="setPeopleSort('manual')">我的顺序</button><button type="button" class="${PEOPLE_SORT_MODE==='risk'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='risk'}" onclick="setPeopleSort('risk')">按工作压力排</button></div><button type="button" class="mini ghost pw-reset" aria-label="恢复默认成员顺序" onclick="resetPeopleOrder()">↺<span class="lbl-l"> 恢复默认</span></button>`;
   let h=`<div class="pw-bar">${peopleModeSegHtml()}${sortSeg}<span class="pw-barhint">点卡片看明细 · 拖 ⠿（手机用 ↑↓）或点 ↑ 调整顺序</span></div>`;
   h+='<div class="pw-layout"><div class="pw-grid">';
   ordered.forEach(m=>{
@@ -1183,8 +1227,45 @@ function flashTask(id){const el=document.querySelector('#app [data-task="'+id+'"
 function togglePin(id,pinned){api('/api/task/pin',{method:'POST',body:JSON.stringify({id,pinned})}).then(()=>load(true)).then(()=>{toast(pinned?'已置顶到最前':'已取消置顶');flashTask(id)}).catch(showError)}
 const NEXT={todo:'doing',doing:'review',review:'done'};
 function matchF(t){if(F.status&&t.status!==F.status)return false;if(F.cat&&(t.category||'')!==F.cat)return false;if(F.owner){const o=+F.owner;if(!((t.owners||[]).includes(o)||(t.collaborators||[]).includes(o)||t.nodes.some(n=>n.member_id===o)))return false;}return true;}
-function onFilter(){const o=document.getElementById('fOwner'),c=document.getElementById('fCat'),s=document.getElementById('fStatus');F.owner=o.value;F.cat=c.value;F.status=s.value;saveFilters();render();softIn()}
-function onSort(){SORT=document.getElementById('fSort').value;saveFilters();render();softIn()}
+function onFilter(){const o=document.getElementById('fOwner'),c=document.getElementById('fCat'),s=document.getElementById('fStatus');F.owner=o.value;F.cat=c.value;F.status=s.value;saveFilters();render();softIn();updateFilterSheetCount()}
+function onSort(){SORT=document.getElementById('fSort').value;saveFilters();render();softIn();updateFilterSheetCount()}
+// B1：手机端筛选弹层。状态唯一来源是工具栏 #fOwner/#fCat/#fStatus/#fSort，弹层里的 select 只是镜像；
+// 弹层内改动只在「应用」时写回，不做即时 render（避免手机端每选一项列表就跳）。
+function _fsel(id){return document.getElementById(id)}
+function updateFilterSheetCount(){
+  const so=_fsel('sf_owner'),sc=_fsel('sf_cat'),ss=_fsel('sf_status');
+  const o=so?so.value:'',c=sc?sc.value:'',st=ss?ss.value:'';
+  const n=(DATA&&DATA.tasks||[]).filter(t=>matchQ(t)).filter(t=>{
+    if(st&&t.status!==st)return false;
+    if(c&&(t.category||'')!==c)return false;
+    if(o){const id=+o;if(!((t.owners||[]).includes(id)||(t.collaborators||[]).includes(id)||(t.nodes||[]).some(x=>x.member_id===id)))return false}
+    return true;
+  }).length;
+  const btn=_fsel('flt_apply');if(btn)btn.textContent='应用（'+n+' 项）';
+  const badge=_fsel('fltn');if(badge)badge.textContent=[F.owner,F.cat,F.status].filter(Boolean).length?String([F.owner,F.cat,F.status].filter(Boolean).length):'';
+}
+function openFilterSheet(){
+  const o=_fsel('fOwner'),c=_fsel('fCat'),s=_fsel('fStatus');
+  const so=_fsel('sf_owner'),sc=_fsel('sf_cat'),ss=_fsel('sf_status'),sr=_fsel('sf_sort');
+  if(so&&o){so.innerHTML=o.innerHTML;so.value=o.value}
+  if(sc&&c){sc.innerHTML=c.innerHTML;sc.value=c.value}
+  if(ss&&s)ss.value=s.value;
+  if(sr)sr.value=SORT;
+  updateFilterSheetCount();openBox('mFilter')
+}
+function applyFilterSheet(){
+  const so=_fsel('sf_owner'),sc=_fsel('sf_cat'),ss=_fsel('sf_status'),sr=_fsel('sf_sort');
+  F.owner=so?so.value:'';F.cat=sc?sc.value:'';F.status=ss?ss.value:'';
+  const o=_fsel('fOwner'),c=_fsel('fCat'),s=_fsel('fStatus'),srt=_fsel('fSort');
+  if(o)o.value=F.owner;if(c)c.value=F.cat;if(s)s.value=F.status;
+  if(sr&&srt){srt.value=sr.value;SORT=sr.value}
+  saveFilters();closeBox('mFilter');render();softIn();updateFilterSheetCount()
+}
+function resetFilterSheet(){
+  const so=_fsel('sf_owner'),sc=_fsel('sf_cat'),ss=_fsel('sf_status'),sr=_fsel('sf_sort');
+  if(so)so.value='';if(sc)sc.value='';if(ss)ss.value='';if(sr)sr.value='pri';
+  updateFilterSheetCount()
+}
 const PRANK={高:0,中:1,低:2};
 function dueKey(t){return t.due_date?new Date(t.due_date).getTime():9999999999999;}
 function priorityRank(p){return PRANK[p]??1;}
