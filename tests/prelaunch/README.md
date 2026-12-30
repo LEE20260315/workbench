@@ -5,10 +5,10 @@
 ## 本地回归（推荐，可重复）
 
 ```powershell
-# 服务端：mock 数据库 + 真实 server.js，35 项权限/校验/会话/节点联动/审批治理测试
+# 服务端：mock 数据库 + 真实 server.js，41 项权限/校验/会话/节点联动/审批治理/提醒口径/周报/通道测试
 node tests/prelaunch/server_check.js
 
-# 浏览器 E2E：Playwright Chromium，73 项（含多用户、优先级/协作/软锁、节点进度与折叠、节点联动完结/重开、已完成归档折叠与划线范围、管理视图归档切换、重开审批 UI、冲突草稿、CSV/XSS、键盘弹层、390/360px 手机几何与触屏、日期/状态展示与详情滚动焦点保持、弹层叠放顺序与审批入口文字化、分段切换指示器与过渡动效、成员编辑表单成员关系锁定）
+# 浏览器 E2E：Playwright Chromium，104 项（含多用户、优先级/协作/软锁、节点进度与折叠、节点联动完结/重开、已完成归档折叠与划线范围、管理视图归档切换、重开审批 UI、冲突草稿、CSV/XSS、键盘弹层、390/360px 手机几何与触屏、日期/状态展示与详情滚动焦点保持、弹层叠放顺序与审批入口文字化、分段切换指示器与过渡动效、成员编辑表单成员关系锁定、批量模式与复制为新任务、保存并继续新建、节点截止继承、提醒诊断面板与微信禁用文案、骨架屏、手机弹层下滑关闭）
 $env:PYTHONIOENCODING='utf-8'
 python tests/prelaunch/ui_regression.py
 
@@ -17,6 +17,9 @@ python tests/prelaunch/a11y_local.py
 
 # 发信器：完全本地假 HTTP API + 假 SMTP，不连接真实 SMTP
 python tests/prelaunch/mail_check.py
+
+# 行业通用发布门禁：axe/键盘/XSS/效能预算/静态结构/七档视口/版本与凭据（11 条）
+python tests/prelaunch/release_gate.py
 ```
 
 | 脚本 | 用途 | 写入范围 |
@@ -25,7 +28,8 @@ python tests/prelaunch/mail_check.py
 | `mock_stack.js` | 给浏览器测试起本地栈：随机端口 mock PostgREST + 真实 `app/server.js` | 仅内存 mock；不读生产配置 |
 | `ui_regression.py` | 负责人→成员→负责人的 Chromium E2E、共享浏览器交接、XSS/CSV、弹层键盘/焦点、移动端、优先级文字徽标/调整、节点进度与折叠（人员视图默认展开、看板默认收起）、节点勾完自动提交完结、已完成归档默认折叠/展开、完成后不显示逾期且划线不划人名、编辑软锁冲突后的草稿复制与最新内容查看 | 仅内存 mock；结束后停栈 |
 | `a11y_local.py` | axe-core WCAG 2.0/2.1 A/AA 扫描（登录、人员、详情弹层、管理视图） | 只读；本地栈 |
-| `mail_check.py` | 发信器显式模式、dry-run、假 SMTP 发送/确认失败不重复发、HTML 转义 | 临时目录；不连接真实服务 |
+| `mail_check.py` | 发信器显式模式、dry-run、假 SMTP 发送/确认失败不重复发、HTML 转义、增量通道（`--send-extra`）、周报（`--weekly`）、升级条目与任务级文案渲染 | 临时目录；不连接真实服务 |
+| `release_gate.py` | 行业通用发射门禁：axe WCAG 2.1 A/AA 五态、键盘可达性、前端 XSS、首屏效能预算、静态结构、七档视口、版本与凭据一致性 | 只读；本地栈 |
 
 产物写入 `qa/artifacts/`。本地测试账号只存在于内存 mock 中，不代表线上账号；不要把这些口令用于线上。
 
