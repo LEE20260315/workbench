@@ -1414,7 +1414,7 @@ def main():
                 import traceback; traceback.print_exc()
                 record("MOB-06", "手机端直接完结与360窄屏", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
 
-            # UI-46：负责人紧凑卡墙：首屏全员可见容量、点卡下钻切换、↑置顶、按工作压力排、HTML5拖拽排序持久化、全明细切换与刷新记忆
+            # UI-46：负责人紧凑卡墙：首屏全员可见容量、点卡下钻切换、↑置顶、按工作压力、HTML5拖拽排序持久化、全明细切换与刷新记忆
             try:
                 ctx46 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
                 p46 = ctx46.new_page(); attach(p46, "pw-wall")
@@ -1444,8 +1444,8 @@ def main():
                 first_after_pin = p46.locator("#app .pw-card").first.get_attribute("data-people-card")
                 saved_order = p46.evaluate("() => JSON.parse(localStorage.getItem('wb_people_order') || '[]')")
                 pin_ok = int(first_after_pin or 0) == int(zhao_id) and saved_order[0] == zhao_id
-                # 按工作压力排：逾期数从左到右、从上到下非递增
-                p46.locator("button", has_text="按工作压力排").first.click()
+                # 按工作压力：逾期数从左到右、从上到下非递增
+                p46.locator("button", has_text="按工作压力").first.click()
                 ovs = p46.locator("#app .pw-card .pw-stats b").all_inner_texts()
                 # 每张卡 3 个数字，第 1 个是逾期
                 ov_seq = [int(ovs[i]) for i in range(0, len(ovs), 3)]
@@ -1553,7 +1553,7 @@ def main():
                 wait_app(rp, "负责人视图")
                 close_setup_if_open(rp, "负责人-r47")
                 rp.evaluate("() => { PEOPLE_MODE='wall'; PEOPLE_SORT_MODE='manual'; render(); }")
-                rp.locator("button", has_text="按工作压力排").first.click()
+                rp.locator("button", has_text="按工作压力").first.click()
                 rp.wait_for_timeout(120)
                 no_anim_when_reduce = rp.locator("#app .pw-card.pw-flip").count() == 0
                 rctx.close()
@@ -2097,7 +2097,7 @@ def main():
                 import traceback; traceback.print_exc()
                 record("MOB-GATE", "V1.11 手机几何与交互门禁", False, f"{type(e).__name__}: {str(e)[:500]}", "high")
 
-            # UI-51：V1.16 人员视图分段切换（紧凑卡墙↔全明细、我的顺序↔按工作压力排）
+            # UI-51：V1.16 人员视图分段切换（紧凑卡墙↔全明细、我的顺序↔按工作压力）
             # 必须有滑动指示器 + 过渡动效，且桌面与手机同一套手感
             try:
                 seg51 = {}
@@ -2114,7 +2114,7 @@ def main():
                     p51.wait_for_timeout(400)
                     m51 = p51.evaluate("""() => {
                       const seg=document.querySelector('.pw-seg[aria-label="人员视图显示模式"]');
-                      const sort=document.querySelector('.pw-seg[aria-label="人员排序方式"]');
+                      const sort=document.querySelector('.pw-seg[aria-label="成员顺序"]');
                       const pick=w=>{const ind=w?w.querySelector('.pw-ind'):null;const on=w?w.querySelector('button.on'):null;
                         return {has:!!ind,show:!!ind&&ind.classList.contains('show'),w:ind?+parseFloat(ind.style.width||0):0,
                                 dur:ind?getComputedStyle(ind).transitionDuration:'',bg:on?getComputedStyle(on).backgroundColor:'',
@@ -2715,6 +2715,217 @@ def main():
             except Exception as e:  # noqa: BLE001
                 det67 = f"{type(e).__name__}: {str(e)[:400]}"
             record("UI-67", "C4 成员端桌面任务容器宽度 ≤880px 且与筛选栏左对齐（不居中）", ok67, det67, "medium")
+
+            # ===== 批次 D（V1.17）：看板与信息表达 D1/D2/D3/D4/D5/D6/D7 =====
+            # ---- UI-68：D1 宽屏看板四列并排、窄屏纵向 ----
+            ok68, det68 = False, ""
+            try:
+                c68 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p68 = c68.new_page(); attach(p68, "v117-board-cols")
+                p68.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p68, "负责人", "boss-code")
+                wait_app(p68, "负责人视图")
+                close_setup_if_open(p68, "boss-68")
+                click_view(p68, "board"); p68.wait_for_timeout(600)
+                geo = {}
+                for w in (1440, 1280, 1100):
+                    p68.set_viewport_size({"width": w, "height": 900}); p68.wait_for_timeout(450)
+                    geo[w] = p68.evaluate("""() => {const cs=[...document.querySelectorAll('.board-cols > .card')].map(e=>{const r=e.getBoundingClientRect();return {t:Math.round(r.top),l:Math.round(r.left),w:Math.round(r.width)}});
+                      return {cards:cs, n:cs.length, ovf:document.documentElement.scrollWidth>window.innerWidth+1};}""")
+                c68.close()
+                def _wide(g):
+                    if g["n"] != 4: return False
+                    tops = {c["t"] for c in g["cards"]}
+                    lefts = [c["l"] for c in g["cards"]]
+                    return len(tops) == 1 and lefts == sorted(lefts) and len(set(lefts)) == 4 and not g["ovf"]
+                ok68 = _wide(geo[1440]) and _wide(geo[1280]) and (geo[1100]["n"] == 4) and (len({c["t"] for c in geo[1100]["cards"]}) == 4) and not geo[1100]["ovf"]
+                det68 = f"1440={[c['t'] for c in geo[1440]['cards']]}/{[c['l'] for c in geo[1440]['cards']]} 1280tops={len({c['t'] for c in geo[1280]['cards']})} 1100tops={len({c['t'] for c in geo[1100]['cards']})}"
+            except Exception as e:  # noqa: BLE001
+                det68 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-68", "D1 看板 ≥1200px 四列并排（top 相同、left 递增、无溢出），≤1199px 仍纵向堆叠",
+                   ok68, det68, "high")
+
+            # ---- UI-69：D2 看板任务行显示主办人 ----
+            ok69, det69 = False, ""
+            try:
+                c69 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p69 = c69.new_page(); attach(p69, "v117-board-owner")
+                p69.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p69, "负责人", "boss-code")
+                wait_app(p69, "负责人视图")
+                close_setup_if_open(p69, "boss-69")
+                click_view(p69, "board"); p69.wait_for_timeout(600)
+                o69 = p69.evaluate("""() => {const rows=[...document.querySelectorAll('#app .task[data-task]')];
+                  const t=rows.map(r=>{const id=+r.getAttribute('data-task');const task=DATA.tasks.find(x=>x.id===id);
+                    const tags=[...r.querySelectorAll('.tt-tags .tag')].map(e=>e.textContent.trim());
+                    return {id, owners:(task&&task.owners)||[], tags};});
+                  return {rows:t.slice(0,10), total:rows.length};}""")
+                c69.close()
+                bad = []
+                for r in o69["rows"]:
+                    owner_tags = [x for x in r["tags"] if x.startswith("主办")]
+                    if r["owners"]:
+                        if len(owner_tags) != 1 or "主办 " not in owner_tags[0]:
+                            bad.append(r)
+                    else:
+                        if owner_tags:
+                            bad.append(r)
+                ok69 = o69["total"] > 0 and not bad
+                det69 = f"rows={o69['total']} bad={bad[:3]} sample={o69['rows'][:2]}"
+            except Exception as e:  # noqa: BLE001
+                det69 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-69", "D2 看板任务行显示「主办 X」（多人折叠为「X 等 N 人」），无主办人不渲染",
+                   ok69, det69, "medium")
+
+            # ---- UI-70：D3 空列紧凑（padding 10px，高度 ≤60） ----
+            ok70, det70 = False, ""
+            try:
+                c70 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p70 = c70.new_page(); attach(p70, "v117-empty-col")
+                p70.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p70, "负责人", "boss-code")
+                wait_app(p70, "负责人视图")
+                close_setup_if_open(p70, "boss-70")
+                click_view(p70, "board"); p70.wait_for_timeout(500)
+                p70.select_option("#fStatus", "todo"); p70.wait_for_timeout(600)
+                e70 = p70.evaluate("""() => {const es=[...document.querySelectorAll('.col-body .empty')];
+                  return {n:es.length, hs:es.map(e=>Math.round(e.getBoundingClientRect().height)),
+                          pad:es.length?getComputedStyle(es[0]).padding:'-'};}""")
+                c70.close()
+                ok70 = e70["n"] >= 1 and all(h <= 60 for h in e70["hs"]) and e70["pad"] == "10px"
+                det70 = str(e70)
+            except Exception as e:  # noqa: BLE001
+                det70 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-70", "D3 看板空列紧凑：空态 padding 10px、高度 ≤60px", ok70, det70, "low")
+
+            # ---- UI-71：D4 排序语义改名（成员顺序 / 任务：按优先级） ----
+            ok71, det71 = False, ""
+            try:
+                c71 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p71 = c71.new_page(); attach(p71, "v117-sort-labels")
+                p71.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p71, "负责人", "boss-code")
+                wait_app(p71, "负责人视图")
+                close_setup_if_open(p71, "boss-71"); p71.wait_for_timeout(500)
+                l71 = p71.evaluate("""() => {
+                  const seg=document.querySelector('.pw-seg[aria-label="成员顺序"]');
+                  const f=document.getElementById('fSort');
+                  const s=document.getElementById('sf_sort');
+                  return {seg:!!seg, segBtn:seg?[...seg.querySelectorAll('button')].map(b=>b.textContent.trim()):[],
+                          fOpts:f?[...f.options].map(o=>o.textContent.trim()):[], fVals:f?[...f.options].map(o=>o.value):[],
+                          sfOpts:s?[...s.options].map(o=>o.textContent.trim()):[],
+                          oldSeg:!!document.querySelector('.pw-seg[aria-label="人员排序方式"]')};}""")
+                c71.close()
+                ok71 = (l71["seg"] and not l71["oldSeg"] and l71["segBtn"] == ["我的顺序", "按工作压力"]
+                        and all("任务：" in o for o in l71["fOpts"]) and l71["fVals"] == ["pri", "due", "new"]
+                        and all("任务：" in o for o in l71["sfOpts"]))
+                det71 = str(l71)
+            except Exception as e:  # noqa: BLE001
+                det71 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-71", "D4 排序语义改名：人员分段 aria-label「成员顺序」、按钮「按工作压力」，任务排序 option 带「任务：」前缀且 value 不变",
+                   ok71, det71, "medium")
+
+            # ---- UI-72：D5 详情底部不再有「关闭」（标题栏关闭保留） ----
+            ok72, det72 = False, ""
+            try:
+                c72 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p72 = c72.new_page(); attach(p72, "v117-detail-footer")
+                p72.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p72, "负责人", "boss-code")
+                wait_app(p72, "负责人视图")
+                close_setup_if_open(p72, "boss-72")
+                tid72 = p72.evaluate("() => {const t=DATA.tasks.find(x=>x.status!=='done'); return t?t.id:null}")
+                p72.evaluate("(tid) => openDetail(tid)", tid72)
+                p72.wait_for_selector("#mDetail.on", timeout=10000); p72.wait_for_timeout(400)
+                d72 = p72.evaluate("""() => {const m=document.getElementById('mDetail');
+                  const foot=m.querySelector('.dfoot');
+                  const btns=foot?[...foot.querySelectorAll('button')].map(b=>b.textContent.trim()):[];
+                  const hd=m.querySelector('.box-hd .close');
+                  return {btns, hdClose:hd?hd.textContent.trim():'', hdVis:!!(hd&&hd.getClientRects().length),
+                          footW:foot?Math.round(foot.getBoundingClientRect().width):0};}""")
+                p72.set_viewport_size({"width": 390, "height": 844}); p72.wait_for_timeout(400)
+                m72 = p72.evaluate("""() => {const foot=document.querySelector('#mDetail .dfoot'); const pri=foot?foot.querySelector('button.pri'):null;
+                  const fr=foot?foot.getBoundingClientRect():null; const pr=pri?pri.getBoundingClientRect():null;
+                  return {priFullRow:!!(fr&&pr&&pr.width>=fr.width*0.9), fw:fr?Math.round(fr.width):0, pw:pr?Math.round(pr.width):0, btns:foot?[...foot.querySelectorAll('button')].map(b=>b.textContent.trim()):[]};}""")
+                c72.close()
+                ok72 = (("关闭" not in d72["btns"]) and d72["hdVis"] and "关闭" in d72["hdClose"]
+                        and ("关闭" not in m72["btns"]) and m72["priFullRow"])
+                det72 = f"desk={d72} mob={m72}"
+            except Exception as e:  # noqa: BLE001
+                det72 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-72", "D5 详情底部去掉「关闭」（标题栏 ✕ 关闭保留），手机端主按钮仍独占一行",
+                   ok72, det72, "medium")
+
+            # ---- UI-73：D6 沟通输入改多行（Shift+Enter 换行不发送、Enter 发送并复位） ----
+            ok73, det73 = False, ""
+            try:
+                c73 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p73 = c73.new_page(); attach(p73, "v117-cmt-textarea")
+                p73.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p73, "负责人", "boss-code")
+                wait_app(p73, "负责人视图")
+                close_setup_if_open(p73, "boss-73")
+                tid73 = p73.evaluate("() => {const t=DATA.tasks.find(x=>x.status!=='done'); return t?t.id:null}")
+                p73.evaluate("(tid) => openDetail(tid)", tid73)
+                p73.wait_for_selector("#mDetail.on", timeout=10000); p73.wait_for_timeout(600)
+                tag73 = p73.evaluate("() => document.getElementById('cmtInput').tagName")
+                n_before = p73.evaluate("() => document.querySelectorAll('#cmtList .cmt').length")
+                p73.locator("#cmtInput").click()
+                p73.keyboard.type("第一行")
+                p73.keyboard.down("Shift"); p73.keyboard.press("Enter"); p73.keyboard.up("Shift")
+                p73.keyboard.type("第二行")
+                p73.wait_for_timeout(200)
+                v73 = p73.evaluate("() => {const e=document.getElementById('cmtInput');return {val:e.value, h:Math.round(e.getBoundingClientRect().height)};}")
+                n_after_shift = p73.evaluate("() => document.querySelectorAll('#cmtList .cmt').length")
+                # 长文本：高度应增长且不超过 120
+                p73.fill("#cmtInput", "\n".join(["行%d" % i for i in range(12)]))
+                p73.dispatch_event("#cmtInput", "input"); p73.wait_for_timeout(300)
+                h_long = p73.evaluate("() => Math.round(document.getElementById('cmtInput').getBoundingClientRect().height)")
+                # Enter 发送
+                p73.fill("#cmtInput", "QA-V1.17-多行输入验证"); p73.dispatch_event("#cmtInput", "input")
+                p73.locator("#cmtInput").press("Enter")
+                p73.wait_for_function("() => document.querySelectorAll('#cmtList .cmt').length > 0", timeout=20000)
+                p73.wait_for_timeout(600)
+                a73 = p73.evaluate("""() => {const e=document.getElementById('cmtInput');
+                  const rows=[...document.querySelectorAll('#cmtList .cmt .cmt-b')].map(x=>x.textContent);
+                  return {val:e.value, h:Math.round(e.getBoundingClientRect().height), rows};}""")
+                c73.close()
+                ok73 = (tag73 == "TEXTAREA" and "\n" in v73["val"] and n_after_shift == n_before
+                        and v73["h"] >= 38 and h_long <= 122 and
+                        a73["val"] == "" and a73["h"] <= 42 and any("多行输入验证" in r for r in a73["rows"]))
+                det73 = f"tag={tag73} shiftVal={v73['val']!r} h={v73['h']} longH={h_long} before/afterShift={n_before}/{n_after_shift} afterSend={a73}"
+            except Exception as e:  # noqa: BLE001
+                det73 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-73", "D6 沟通输入改多行：Shift+Enter 换行不发送、高度随内容增长且 ≤120px、Enter 发送后清空并复位高度",
+                   ok73, det73, "high")
+
+            # ---- UI-74：D7 详情信息栅格（桌面 3–4 列、手机 2 列） ----
+            ok74, det74 = False, ""
+            try:
+                c74 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p74 = c74.new_page(); attach(p74, "v117-dgrid")
+                p74.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p74, "负责人", "boss-code")
+                wait_app(p74, "负责人视图")
+                close_setup_if_open(p74, "boss-74")
+                tid74 = p74.evaluate("() => {const t=DATA.tasks.find(x=>x.status!=='done'); return t?t.id:null}")
+                p74.evaluate("(tid) => openDetail(tid)", tid74)
+                p74.wait_for_selector("#mDetail.on", timeout=10000); p74.wait_for_timeout(400)
+                cols = p74.evaluate("""() => {const d=document.querySelector('#mDetail .dgrid'); if(!d)return null;
+                  const tops=[...d.children].map(e=>Math.round(e.getBoundingClientRect().top));
+                  const rows={};tops.forEach(t=>{rows[t]=(rows[t]||0)+1});
+                  return {n:d.children.length, per:Object.values(rows), cols:getComputedStyle(d).gridTemplateColumns.split(' ').length};}""")
+                p74.set_viewport_size({"width": 390, "height": 844}); p74.wait_for_timeout(500)
+                cols_m = p74.evaluate("""() => {const d=document.querySelector('#mDetail .dgrid'); if(!d)return null;
+                  const tops=[...d.children].map(e=>Math.round(e.getBoundingClientRect().top));
+                  const rows={};tops.forEach(t=>{rows[t]=(rows[t]||0)+1});
+                  return {n:d.children.length, per:Object.values(rows)};}""")
+                c74.close()
+                ok74 = bool(cols) and cols["n"] >= 3 and max(cols["per"]) >= 3 and bool(cols_m) and max(cols_m["per"]) == 2
+                det74 = f"desk={cols} mob={cols_m}"
+            except Exception as e:  # noqa: BLE001
+                det74 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-74", "D7 详情信息栅格：桌面单行 3–4 项、手机两列", ok74, det74, "low")
 
             browser.close()
     finally:

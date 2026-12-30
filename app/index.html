@@ -531,6 +531,17 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
 /* C2/C4：成员端「我的工作」分组与宽度 */
 body.is-member #app .grid{max-width:880px;margin-left:0}
 .mine-sec{margin:0 0 6px}
+/* D1：宽屏看板四列并排（≤1199 仍纵向堆叠） */
+@media(min-width:1200px){
+  .board-cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}
+  .board-cols>.card{margin-bottom:0!important}
+}
+/* D3：空列紧凑 */
+.col-body .empty{padding:10px}
+/* D6：沟通输入改多行自适应 */
+.cmtin{resize:none;min-height:38px;max-height:120px;overflow:auto;line-height:1.5}
+/* D7：详情信息栅格加宽 */
+.dgrid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px 16px}
 @media (prefers-reduced-motion:reduce){#app.soft-in,.panel-swap{animation:none}}
 @media (hover:none){
   .pinbtn{opacity:.9}
@@ -711,7 +722,7 @@ body.is-member #app .grid{max-width:880px;margin-left:0}
     <select class="fsel" id="fOwner" aria-label="按相关人员筛选" onchange="onFilter()"><option value="">全部相关人员</option></select>
     <select class="fsel" id="fCat" aria-label="按类别筛选" onchange="onFilter()"><option value="">全部类别</option></select>
     <select class="fsel" id="fStatus" aria-label="按状态筛选" onchange="onFilter()"><option value="">全部状态</option><option value="todo">待开始</option><option value="doing">进行中</option><option value="review">待验收</option><option value="done">已完成</option></select>
-    <select class="fsel" id="fSort" aria-label="任务排序方式" onchange="onSort()"><option value="pri">↕ 按优先级</option><option value="due">↕ 按截止</option><option value="new">↕ 按最新</option></select>
+    <select class="fsel" id="fSort" aria-label="任务排序方式" onchange="onSort()"><option value="pri">↕ 任务：按优先级</option><option value="due">↕ 任务：按截止</option><option value="new">↕ 任务：按最新</option></select>
     <button class="qclear" id="qclear" onclick="clearSearch()">✕ 清除</button>
     <span class="qcount" id="qcount"></span>
     <span class="tspacer" style="flex:1"></span>
@@ -1076,7 +1087,7 @@ function renderPeopleWall(members,tasks,td){
   const ordered=orderedPeopleMembers(members,tasks,td);
   if(!ordered.length){app.innerHTML='<div class="empty">暂无启用成员</div>';return}
   if(!ordered.some(m=>m.id===PEOPLE_FOCUS_ID))PEOPLE_FOCUS_ID=ordered[0].id;
-  const sortSeg=`<div class="pw-seg" role="group" aria-label="人员排序方式"><button type="button" class="${PEOPLE_SORT_MODE==='manual'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='manual'}" onclick="setPeopleSort('manual')">我的顺序</button><button type="button" class="${PEOPLE_SORT_MODE==='risk'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='risk'}" onclick="setPeopleSort('risk')">按工作压力排</button></div><button type="button" class="mini ghost pw-reset" aria-label="恢复默认成员顺序" onclick="resetPeopleOrder()">↺<span class="lbl-l"> 恢复默认</span></button>`;
+  const sortSeg=`<div class="pw-seg" role="group" aria-label="成员顺序"><button type="button" class="${PEOPLE_SORT_MODE==='manual'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='manual'}" onclick="setPeopleSort('manual')">我的顺序</button><button type="button" class="${PEOPLE_SORT_MODE==='risk'?'on':''}" aria-pressed="${PEOPLE_SORT_MODE==='risk'}" onclick="setPeopleSort('risk')">按工作压力</button></div><button type="button" class="mini ghost pw-reset" aria-label="恢复默认成员顺序" onclick="resetPeopleOrder()">↺<span class="lbl-l"> 恢复默认</span></button>`;
   let h=`<div class="pw-bar">${peopleModeSegHtml()}${sortSeg}<span class="pw-barhint">点卡片看明细 · 拖 ⠿（手机用 ↑↓）或点 ↑ 调整顺序</span></div>`;
   h+='<div class="pw-layout"><div class="pw-grid">';
   ordered.forEach(m=>{
@@ -1115,6 +1126,7 @@ function flipPeopleGrid(mutate){
   });
 }
 function setPeopleSort(m){if(PEOPLE_SORT_MODE===m)return;flipPeopleGrid(()=>{PEOPLE_SORT_MODE=m==='risk'?'risk':'manual';savePeoplePrefs();render()})}
+// D1/D3/D4/D7：宽屏看板四列、空列紧凑、排序文案与详情栅格
 function resetPeopleOrder(){flipPeopleGrid(()=>{PEOPLE_ORDER=[];PEOPLE_SORT_MODE='manual';savePeoplePrefs();render()});toast('已恢复默认人员顺序')}
 function pinPeopleMember(id){flipPeopleGrid(()=>{PEOPLE_ORDER=orderedPeopleIds().filter(x=>x!==+id);PEOPLE_ORDER.unshift(+id);PEOPLE_SORT_MODE='manual';savePeoplePrefs();render()})}
 // A2：触屏端上移/下移一位（复用有序 id 列表与 FLIP 动效，桌面拖拽不受影响）
@@ -1144,7 +1156,7 @@ function focusPeopleMember(mid,userClick){
 function archKey(e,mid){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();togglePeopleDone(mid)}}
 function togglePeopleDone(mid){PEOPLE_DONE_OPEN[mid]=!PEOPLE_DONE_OPEN[mid];const open=!!PEOPLE_DONE_OPEN[mid];document.querySelectorAll('.archhd[data-arch="'+mid+'"]').forEach(hd=>{hd.setAttribute('aria-expanded',String(open));const al=hd.getAttribute('aria-label');if(al)hd.setAttribute('aria-label',al.replace(/点击(收起|展开)/,'点击'+(open?'收起':'展开')));const body=document.getElementById('archBody-'+mid);if(body){body.classList.toggle('collapsed',!open);if(open){body.removeAttribute('inert');body.removeAttribute('aria-hidden')}else{body.setAttribute('inert','');body.setAttribute('aria-hidden','true')}}});}
 function renderBoard(tasks,td){
-  const cols=['todo','doing','review','done'];let h='';
+  const cols=['todo','doing','review','done'];let h='<div class="board-cols">';
   cols.forEach(col=>{
     const list=tasks.filter(t=>t.status===col);
     const collapsed=!!BOARD_COLLAPSED[col];
@@ -1154,12 +1166,14 @@ function renderBoard(tasks,td){
     list.forEach(t=>{
       const tg=taskDueTag(t,td);
       const pinBtn=ROLE==='boss'?`<button type="button" class="pinbtn ${t.pinned?'on':''}" title="${t.pinned?'取消置顶':'置顶到本列最前'}" aria-label="${t.pinned?'取消置顶':'置顶到本列最前'}" onclick="event.stopPropagation();togglePin(${t.id},${!t.pinned})">${t.pinned?'★':'☆'}</button>`:'';
+      const ownerTxt=(t.owners||[]).map(mName).filter(Boolean);
+      const ownerTag=ownerTxt.length?`<span class="tag">主办 ${esc(ownerTxt.length>2?ownerTxt[0]+' 等 '+ownerTxt.length+' 人':ownerTxt.join('、'))}</span>`:'';
       const open=nodeOpenState(t.id,false);const ndone=t.nodes.filter(n=>n.done).length;
-      h+=`<div class="task ${t.pinned?'pinned':''}" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span class="tt-tags">${lockPill(t)}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span> `:''}<span class="pill pill-nt">${t.ttype==='collab'?'协作':'独立'}</span></span>${taskMetaLine(t)}</div><span class="task-actions">${pinBtn}${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${t.nodes.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},false)"><span class="foldchev">▾</span>节点 ${ndone}/${t.nodes.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">暂无节点 · 待细化分工</li>'}</ul></div></div>`
+      h+=`<div class="task ${t.pinned?'pinned':''}" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span class="tt-tags">${lockPill(t)}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span> `:''}<span class="pill pill-nt">${t.ttype==='collab'?'协作':'独立'}</span>${ownerTag}</span>${taskMetaLine(t)}</div><span class="task-actions">${pinBtn}${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="节点 ${ndone}/${t.nodes.length}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},false)"><span class="foldchev">▾</span>节点 ${ndone}/${t.nodes.length}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">暂无节点 · 待细化分工</li>'}</ul></div></div>`
     });
     h+='</div></div></div>';
   });
-  app.innerHTML=h;
+  app.innerHTML=h+'</div>';
 }
 function toggleColumn(col){BOARD_COLLAPSED[col]=!BOARD_COLLAPSED[col];saveBoardFold();const collapsed=!!BOARD_COLLAPSED[col];const hd=document.querySelector('.colhd[data-col="'+col+'"]');const card=hd?hd.closest('.card'):null;if(card)card.classList.toggle('col-collapsed',collapsed);if(hd){hd.setAttribute('aria-expanded',String(!collapsed));const al=hd.getAttribute('aria-label');if(al)hd.setAttribute('aria-label',al.replace(/点击(收起|展开)/,'点击'+(collapsed?'展开':'收起')))}const body=card?card.querySelector('.col-body'):null;if(body){body.classList.toggle('collapsed',collapsed);if(collapsed){body.setAttribute('inert','');body.setAttribute('aria-hidden','true')}else{body.removeAttribute('inert');body.removeAttribute('aria-hidden')}}if(hd)try{hd.focus()}catch(e){}}
 function colKey(e,col){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleColumn(col)}}
@@ -1437,7 +1451,7 @@ function markAllUnreadRead(){
 function addComment(id){if(CMT_SUBMITTING)return;const inp=document.getElementById('cmtInput');if(!inp)return;const v=(inp.value||'').trim();if(!v)return;
   const payload=JSON.stringify({task_id:id,body:v});if(CMT_SUBMIT_BODY!==payload){CMT_SUBMIT_BODY=payload;CMT_SUBMIT_KEY=newKey();}
   const key=CMT_SUBMIT_KEY;CMT_SUBMITTING=true;const btn=document.getElementById('cmtSend');if(btn){btn.disabled=true;btn.textContent='发送中…';}
-  api('/api/comment',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(()=>{if(CMT_TASK===id){inp.value='';CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';SESSION_FRESH[id]=null;loadComments(id,null);}}).catch(e=>showError(e.message)).finally(()=>{if(CMT_TASK===id){CMT_SUBMITTING=false;const b=document.getElementById('cmtSend');if(b){b.disabled=false;b.textContent='发送';}}});}
+  api('/api/comment',{method:'POST',headers:{'Idempotency-Key':key},body:payload}).then(()=>{if(CMT_TASK===id){inp.value='';inp.style.height='';CMT_SUBMIT_KEY='';CMT_SUBMIT_BODY='';SESSION_FRESH[id]=null;loadComments(id,null);}}).catch(e=>showError(e.message)).finally(()=>{if(CMT_TASK===id){CMT_SUBMITTING=false;const b=document.getElementById('cmtSend');if(b){b.disabled=false;b.textContent='发送';}}});}
 function delComment(id){askConfirm({title:'删除沟通记录',body:'删除这条沟通记录？删除后其他同事也看不到了。',okText:'删除',danger:true}).then(ok=>{if(!ok)return;api('/api/comment/delete',{method:'POST',body:JSON.stringify({id})}).then(()=>loadComments(CMT_TASK)).catch(showError)})}
 function loadActivity(id){api('/api/activity?task_id='+id).then(rows=>{const el=document.getElementById('actList');if(!el)return;
   if(!rows.length){el.innerHTML='<div class="ddesc-empty">暂无动态</div>';return;}
@@ -1469,10 +1483,10 @@ function openDetail(id,fromUnread,fromAssign,synced,noFocus){
   h+=`<div class="dsec">节点清单（${t.nodes.length}）</div>`;
   h+=`<ul class="nodes">${t.nodes.length?t.nodes.map(n=>nodeRow(n,DATA.today,t)).join(''):'<li class="node-empty">暂无节点</li>'}</ul>`;
   h+=`<div class="dsec">沟通记录（${t.comment_count||0}）</div>`;
-  h+='<div class="cmtadd"><input id="cmtInput" class="cmtin" maxlength="5000" aria-label="补充说明或沟通内容" placeholder="补充说明 / 沟通这条事项（回车发送）"><button id="cmtSend" class="mini pri" onclick="addComment('+t.id+')">发送</button></div>';
+  h+='<div class="cmtadd"><textarea id="cmtInput" class="cmtin" rows="1" maxlength="5000" aria-label="补充说明或沟通内容" placeholder="补充说明 / 沟通这条事项（Enter 发送，Shift+Enter 换行）"></textarea><button id="cmtSend" class="mini pri" onclick="addComment('+t.id+')">发送</button></div>';
   h+='<div id="cmtList" class="cmtlist" aria-live="polite"><div class="ddesc-empty">加载…</div></div>';
   h+='<div class="dsec">动态记录</div><div id="actList" class="actlist"><div class="ddesc-empty">加载…</div></div>';
-  h+=`</div><div class="box-ft dfoot">${canNext?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${canEdit?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${canEdit?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}<button class="ghost" onclick="closeBox('mDetail')">关闭</button></div>`;
+  h+=`</div><div class="box-ft dfoot">${canNext?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${canEdit?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${canEdit?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}</div>`;
   document.getElementById('mDetailBox').innerHTML=h;
   // V1.16：详情已在打开状态时切换到另一条事项，重播一次弹层入场，避免内容“瞬变”
   const _mDetail=document.getElementById('mDetail'),_mDetailBox=document.getElementById('mDetailBox');
@@ -1480,7 +1494,9 @@ function openDetail(id,fromUnread,fromAssign,synced,noFocus){
   openBox('mDetail',{focus:!noFocus});loadComments(t.id,freshSince);loadActivity(t.id);
   if(fromUnread)setTimeout(()=>{if(!modalIsOpen('mDetail')||CMT_TASK!==t.id)return;const target=document.querySelector('#cmtList .cmt.new')||document.getElementById('cmtList');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
   else if(fromAssign)setTimeout(()=>{if(!modalIsOpen('mDetail')||CMT_TASK!==t.id)return;const target=document.querySelector('#mDetail .node.new-assign');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
-  var _ci=document.getElementById('cmtInput');if(_ci)_ci.onkeydown=function(e){if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();addComment(t.id);}};
+  var _ci=document.getElementById('cmtInput');
+  if(_ci)_ci.onkeydown=function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();addComment(t.id)}};
+  if(_ci)_ci.oninput=function(){_ci.style.height='auto';_ci.style.height=Math.min(_ci.scrollHeight,120)+'px'};
 }
 
 function setBackgroundInert(on){['hd','mn','bottomnav'].forEach(id=>{const el=document.getElementById(id);if(!el)return;if(on)el.setAttribute('inert','');else el.removeAttribute('inert')})}
