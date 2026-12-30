@@ -397,9 +397,14 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 @media(max-width:640px){.pri-hint{flex-basis:100%;margin-left:0}.pri-set{padding:8px 9px}}
 /* V1.8：负责人紧凑总览卡墙 + 下钻明细面板 */
 .pw-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
-.pw-seg{display:inline-flex;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:2px}
-.pw-seg button{border:none;background:transparent;padding:5px 11px;border-radius:8px;font-size:12px;cursor:pointer;color:var(--sub)}
+.pw-seg{display:inline-flex;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:2px;position:relative}
+.pw-seg button{border:none;background:transparent;padding:5px 11px;border-radius:8px;font-size:12px;cursor:pointer;color:var(--sub);position:relative;z-index:1;transition:color .2s var(--ease)}
 .pw-seg button.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(34,31,26,.08)}
+/* V1.16：分段切换滑动指示器（紧凑卡墙/全明细、我的顺序/按工作压力排）——与顶部页签、底部导航同一套手感 */
+.pw-ind{position:absolute;left:0;top:0;width:0;height:0;border-radius:8px;background:var(--surface);box-shadow:0 1px 2px rgba(34,31,26,.10),0 0 0 1px rgba(34,31,26,.05);opacity:0;pointer-events:none;z-index:0;transition:transform .3s var(--ease),width .3s var(--ease),height .3s var(--ease),opacity .18s var(--ease)}
+.pw-ind.show{opacity:1}
+.pw-seg.has-ind button.on{background:transparent;box-shadow:none}
+@media(prefers-reduced-motion:reduce){.pw-ind{transition:none}}
 .pw-barhint{font-size:12px;color:var(--mut);margin-left:4px}
 .pw-layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(330px,1fr);gap:14px;align-items:start}
 .pw-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(186px,1fr));gap:10px}
@@ -506,6 +511,15 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
 @keyframes viewIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 #app.anim-in{animation:viewIn .18s var(--ease)}
 #app.anim-in>.card,.anim-in .card,.anim-in .pw-card,.anim-in .pw-panel,.anim-in .grid .card,.anim-in .atask,.anim-in .amember{animation:none}
+/* V1.16：原地内容切换（筛选/排序/显示已完成、下钻面板换人）统一补一层轻量过渡 */
+@keyframes softIn{from{opacity:.45;transform:translateY(3px)}to{opacity:1;transform:none}}
+#app.soft-in{animation:softIn .22s var(--ease)}
+@keyframes panelIn{from{opacity:.35;transform:translateY(7px)}to{opacity:1;transform:none}}
+.panel-swap{animation:panelIn .26s var(--ease)}
+/* 成员编辑已有任务时成员关系锁定 */
+.chip.locked{opacity:.72;cursor:default}
+.chip.locked:hover{transform:none!important;box-shadow:none!important}
+@media (prefers-reduced-motion:reduce){#app.soft-in,.panel-swap{animation:none}}
 @media (hover:none){
   .pinbtn{opacity:.9}
   button:hover,.logo:hover,header:hover .logo,.card:hover,.avatar:hover,.mhead:hover .avatar,.pill:hover,.chip:hover,.stats>div:hover,.node:hover,.dlink:hover,.pri-opt:hover,.pw-card:hover,.banner:hover,.qclear:hover,.cmt:hover,.foldbtn:hover,.uc-item:hover,.close:hover,.railfold:hover,.fsel:hover,.pw-pin:hover,.pw-seg button:hover,.atask:hover,.amember:hover{transform:none!important;box-shadow:none!important}
@@ -762,7 +776,7 @@ body.modal-open #toasts{top:calc(12px + env(safe-area-inset-top));bottom:auto}
 
 <script>
 let DATA=null,VIEW='people',TOKEN=localStorage.getItem('wb_token')||'',ROLE='',setupShown=false,nid=0,QUERY='',F={owner:'',cat:'',status:''},SORT='pri',ENTER=true;
-const APP_VERSION='V1.14 (2026-12-29)';
+const APP_VERSION='V1.16 (2026-12-30)';
 let BOARD_COLLAPSED={done:true},NODES_OPEN={};
 const PEOPLE_DONE_OPEN={};
 let ADMIN_SHOW_DONE=false;
@@ -809,7 +823,40 @@ function syncSegInds(){
   });
 }
 let SEG_RO=null;
-window.addEventListener('resize',()=>{if(SEG_RO)cancelAnimationFrame(SEG_RO);SEG_RO=requestAnimationFrame(syncSegInds)});
+window.addEventListener('resize',()=>{if(SEG_RO)cancelAnimationFrame(SEG_RO);SEG_RO=requestAnimationFrame(()=>{syncSegInds();syncPwSegInds()})});
+// V1.16：人员视图分段控件（紧凑卡墙/全明细、我的顺序/按工作压力排）的滑动指示器。
+// 这两处切换会整块重建 DOM，必须记住切换前指示器位置、切换后从旧位置滑过去，才看得见动效。
+const PW_SEG_LAST={};
+function pwSegKey(wrap){return wrap.getAttribute('aria-label')||'pw-seg'}
+function capturePwSegInds(){
+  document.querySelectorAll('.pw-seg').forEach(wrap=>{
+    const act=wrap.querySelector('button.on');if(!act)return;
+    const wr=wrap.getBoundingClientRect(),ar=act.getBoundingClientRect();
+    PW_SEG_LAST[pwSegKey(wrap)]={x:Math.round(ar.left-wr.left),y:Math.round(ar.top-wr.top),w:Math.round(ar.width),h:Math.round(ar.height)};
+  });
+}
+function syncPwSegInds(){
+  document.querySelectorAll('.pw-seg').forEach(wrap=>{
+    const key=pwSegKey(wrap);
+    let ind=wrap.querySelector(':scope > .pw-ind');
+    if(!ind){ind=document.createElement('span');ind.className='pw-ind';ind.setAttribute('aria-hidden','true');wrap.insertBefore(ind,wrap.firstChild);wrap.classList.add('has-ind')}
+    const act=wrap.querySelector('button.on');
+    if(!act||!act.offsetParent){ind.classList.remove('show');return}
+    const wr=wrap.getBoundingClientRect(),ar=act.getBoundingClientRect();
+    const to={x:Math.round(ar.left-wr.left),y:Math.round(ar.top-wr.top),w:Math.round(ar.width),h:Math.round(ar.height)};
+    const from=PW_SEG_LAST[key];
+    PW_SEG_LAST[key]=to;
+    ind.classList.add('show');
+    ind.style.width=to.w+'px';ind.style.height=to.h+'px';ind.style.transform=`translate(${to.x}px,${to.y}px)`;
+    if(from&&(from.x!==to.x||from.y!==to.y||from.w!==to.w||from.h!==to.h)&&!reduceMotion()){
+      ind.style.transition='none';ind.style.width=from.w+'px';ind.style.height=from.h+'px';ind.style.transform=`translate(${from.x}px,${from.y}px)`;
+      void ind.offsetWidth;
+      requestAnimationFrame(()=>{if(!ind.isConnected)return;ind.style.transition='';ind.style.width=to.w+'px';ind.style.height=to.h+'px';ind.style.transform=`translate(${to.x}px,${to.y}px)`});
+    }
+  });
+}
+// 原地内容切换（筛选/排序/显示已完成等）的轻量过渡
+function softIn(el){const n=el||document.getElementById('app');if(!n||reduceMotion())return;n.classList.remove('soft-in');void n.offsetWidth;n.classList.add('soft-in')}
 function setView(v,el){if(v==='admin'&&ROLE!=='boss')v='people';VIEW=v;ENTER=true;document.querySelectorAll('.tab,.bn,.rn').forEach(t=>t.classList.toggle('on',t.dataset.v===v));render();syncSegInds()}
 function toggleRail(){const c=document.body.classList.toggle('rail-collapsed');try{localStorage.setItem('wb_rail_collapsed',c?'1':'0')}catch(e){}const b=document.querySelector('.railfold');if(b)b.setAttribute('title',c?'展开筛选面板':'收起筛选面板')}
 function navKey(e,v){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();setView(v,e.currentTarget)}}
@@ -831,13 +878,13 @@ function needsSetup(){const e=(DATA&&DATA.me_profile&&DATA.me_profile.email)||''
 function matchQ(t){if(!QUERY)return true;const q=QUERY.toLowerCase();
   const names=(t.owners||[]).map(mName).concat((t.collaborators||[]).map(mName)).concat(t.nodes.map(n=>n.name)).concat(t.nodes.map(n=>mName(n.member_id))).join(' ').toLowerCase();
   return (t.title||'').toLowerCase().includes(q)||(t.category||'').toLowerCase().includes(q)||names.includes(q);}
-function render(){const{today,members}=DATA;const all=DATA.tasks;const tasks=sortTasks(all.filter(matchQ).filter(matchF));
+function render(){capturePwSegInds();const{today,members}=DATA;const all=DATA.tasks;const tasks=sortTasks(all.filter(matchQ).filter(matchF));
   populateFilters();renderOvsum(all,today);
   const active=QUERY||F.owner||F.cat||F.status;
   const qc=document.getElementById('qcount'),qx=document.getElementById('qclear');
   if(active){qc.textContent='显示 '+tasks.length+' / 共 '+all.length+' 项';if(qx)qx.style.display='inline-block';}else{qc.textContent='';if(qx)qx.style.display='none';}
   if(VIEW==='people')renderPeople(members.filter(m=>m.active!==false&&(ROLE==='boss'||m.id===DATA.me)),tasks,today);else if(VIEW==='board')renderBoard(tasks,today);else if(ROLE==='boss')renderAdmin(tasks);else{VIEW='people';renderPeople(members.filter(m=>m.id===DATA.me),tasks,today)}
-  if(ENTER){app.classList.remove('anim-in');void app.offsetWidth;app.classList.add('anim-in');ENTER=false;}else{app.classList.remove('anim-in')}refreshUnreadUI();syncSegInds()}
+  if(ENTER){app.classList.remove('anim-in','soft-in');void app.offsetWidth;app.classList.add('anim-in');ENTER=false;}else{app.classList.remove('anim-in')}refreshUnreadUI();syncSegInds();syncPwSegInds()}
 
 let PEOPLE_MODE='wall',PEOPLE_ORDER=[],PEOPLE_SORT_MODE='manual',PEOPLE_FOCUS_ID=null,LAST_RENDER_TASKS=[],LAST_TD='';
 try{
@@ -929,7 +976,7 @@ function renderPeopleWall(members,tasks,td){
   app.innerHTML=h;
   if(isMobileWall()&&MEMBER_SHEET_ID&&modalIsOpen('mMember'))refreshMemberSheet();
 }
-function setPeopleLayout(m){PEOPLE_MODE=m==='full'?'full':'wall';savePeoplePrefs();render()}
+function setPeopleLayout(m){const next=m==='full'?'full':'wall';if(next===PEOPLE_MODE)return;PEOPLE_MODE=next;savePeoplePrefs();ENTER=true;render()}
 // FLIP 归位动效：先记录旧位置 → 重排渲染 → 反向位移 → 下一帧放开过渡滑到新位（减少动态偏好时直接跳过）
 function flipPeopleGrid(mutate){
   const first=new Map();
@@ -972,7 +1019,7 @@ function focusPeopleMember(mid,userClick){
   document.querySelectorAll('.pw-card[data-people-card]').forEach(c=>{const on=+c.getAttribute('data-people-card')===+mid;c.classList.toggle('sel',on);const b=c.querySelector('.pw-bodybtn');if(b)b.setAttribute('aria-pressed',String(on))});
   if(isMobileWall()){openMemberSheet(m.id);return}
   const panel=document.getElementById('peopleFocusPanel');
-  if(panel){panel.setAttribute('data-focus-mid',String(m.id));panel.innerHTML=peopleMemberBody(m,LAST_RENDER_TASKS||DATA.tasks,LAST_TD||DATA.today);refreshUnreadUI();if(userClick&&window.innerWidth<=1220){setTimeout(()=>{try{panel.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'start'})}catch(_){}},60)}}}
+  if(panel){panel.setAttribute('data-focus-mid',String(m.id));panel.innerHTML=peopleMemberBody(m,LAST_RENDER_TASKS||DATA.tasks,LAST_TD||DATA.today);if(!reduceMotion()){panel.classList.remove('panel-swap');void panel.offsetWidth;panel.classList.add('panel-swap')}refreshUnreadUI();if(userClick&&window.innerWidth<=1220){setTimeout(()=>{try{panel.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'start'})}catch(_){}},60)}}}
 function archKey(e,mid){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();togglePeopleDone(mid)}}
 function togglePeopleDone(mid){PEOPLE_DONE_OPEN[mid]=!PEOPLE_DONE_OPEN[mid];const open=!!PEOPLE_DONE_OPEN[mid];document.querySelectorAll('.archhd[data-arch="'+mid+'"]').forEach(hd=>{hd.setAttribute('aria-expanded',String(open));const al=hd.getAttribute('aria-label');if(al)hd.setAttribute('aria-label',al.replace(/点击(收起|展开)/,'点击'+(open?'收起':'展开')));const body=document.getElementById('archBody-'+mid);if(body){body.classList.toggle('collapsed',!open);if(open){body.removeAttribute('inert');body.removeAttribute('aria-hidden')}else{body.setAttribute('inert','');body.setAttribute('aria-hidden','true')}}});}
 function renderBoard(tasks,td){
@@ -1015,7 +1062,7 @@ function renderAdmin(list){
   h+='<div class="sec" style="margin-top:24px"><span class="sec-t">邮件提醒管理</span><span class="tag">仅负责人可见</span></div><div class="atask"><div class="a-main"><div class="ttl">每日提醒重发控制<div class="meta">正常每天 08:30 自动发信，当天每人只发一次。重置后再次运行发信脚本会给仍有未办事项的同事重发当天邮件，请谨慎操作。</div></div></div><div class="a-ops"><button type="button" class="mini danger" onclick="resetSent()">重置今日已发</button></div></div>';
   app.innerHTML=h;
 }
-function toggleAdminDone(){ADMIN_SHOW_DONE=!ADMIN_SHOW_DONE;render();}
+function toggleAdminDone(){ADMIN_SHOW_DONE=!ADMIN_SHOW_DONE;render();softIn()}
 function taskBlock(t,ns,td,role,rest){const tg=taskDueTag(t,td);const rp=role?`<span class="pill p-role">${role}</span>`:'';const open=nodeOpenState(t.id,true);const ndone=ns.filter(n=>n.done).length;const all=t.nodes||[];const cnt=all.length!==ns.length?`节点 ${ndone}/${ns.length} · 全任务 ${all.filter(n=>n.done).length}/${all.length}`:`节点 ${ndone}/${ns.length}`;const body=ns.length?ns.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">该任务暂无具体节点 · 待细化分工</li>';const hint=rest&&rest.length?`<div class="resthint"><span>另有 ${rest.length} 个节点未勾选：${rest.slice(0,3).map(n=>'<b>'+esc(mName(n.member_id))+'</b>「'+esc(n.name)+'」').join('、')}${rest.length>3?' 等':''} · 全部勾选后自动归档</span>${ROLE==='boss'?`<button type="button" class="mini ghost restbtn" data-force-close="${t.id}" onclick="event.stopPropagation();forceCloseTask(${t.id})">直接完结</button>`:''}</div>`:'';return `<div class="task" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span class="tt-tags">${statusPill(t)}${lockPill(t)}${rp}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</span>${taskMetaLine(t)}</div><span class="task-actions">${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="${cnt}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},true)"><span class="foldchev">▾</span>${cnt}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${body}</ul></div>${hint}</div>`}
 function rowKey(e,id){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(id)}}
 function nodeRow(n,td,t){const tg=nodeDueTag(n,t,td);const mine=(ROLE==='boss'||n.member_id===DATA.me);
@@ -1067,7 +1114,7 @@ function pendingBadgeFor(t){
   return ps.map(a=>{const label=a.kind==='delete'?'删除':(a.kind==='reopen'?'重开':'完结');const txt=a.kind==='delete'?'删除审核中':(a.kind==='reopen'?'重开审核中':'完结审核中');return `<span class="pill p-today" title="申请人 ${esc(a.requester_name||'')} 的${label}申请，待负责人审批">${txt}</span>`}).join('');
 }
 function openApprovals(){openBox('mAppr');apprTitle.textContent=ROLE==='boss'?'🗂 审批 · 发布 / 删除 / 完结 / 重开':'🗂 我的申请 · 进度与结果';apprHint.textContent=ROLE==='boss'?'涉及其他同事的「发布、删除、完结、重开」申请在这里处理：批准后生效，驳回后不会执行。':'这里只显示你自己提交的申请：可以查看审批进度，被驳回时会显示驳回原因。';apprList.innerHTML='<div class="empty">加载中…</div>';
-  api('/api/approvals').then(rows=>{apprList.innerHTML=renderApprovals(rows);
+  api('/api/approvals').then(rows=>{apprList.innerHTML=renderApprovals(rows);softIn(apprList);
     const prev=(DATA&&DATA.appr_result_unread)||0;
     if(prev>0&&DATA){DATA.appr_result_unread=0;refreshApprBtn();const maxRes=(rows||[]).reduce((m,a)=>Math.max(m,Date.parse(a.resolved_at)||0),0);api('/api/approvals/mark-seen',{method:'POST',body:JSON.stringify({seen_at:maxRes||Date.now()})}).catch(()=>{if(DATA){DATA.appr_result_unread=prev;refreshApprBtn()}})}
   }).catch(e=>{apprList.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
@@ -1100,13 +1147,13 @@ function resolveAppr(id,action,btn){
 function withdrawAppr(id){askConfirm({title:'撤回申请',body:'撤回这条申请？撤回后需重新发起。',okText:'撤回',danger:true}).then(ok=>{if(!ok)return;api('/api/approval/withdraw',{method:'POST',body:JSON.stringify({id})}).then(()=>load()).then(()=>{if(modalIsOpen('mAppr'))openApprovals()}).catch(showError)})}
 let SEARCH_T=null,SEARCH_COMP=false;
 function onSearch(v){clearTimeout(SEARCH_T);SEARCH_T=setTimeout(()=>{const nv=(v||'').trim();if(nv===QUERY)return;QUERY=nv;saveFilters();render()},220)}
-function clearSearch(){QUERY='';const el=document.getElementById('q');if(el)el.value='';saveFilters();render()}
+function clearSearch(){QUERY='';const el=document.getElementById('q');if(el)el.value='';saveFilters();render();softIn()}
 function flashTask(id){const el=document.querySelector('#app [data-task="'+id+'"]');if(!el)return;const r=el.getBoundingClientRect();if(r.top<0||r.bottom>window.innerHeight)try{el.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(e){}el.classList.add('just-done');setTimeout(()=>el.classList.remove('just-done'),1150)}
 function togglePin(id,pinned){api('/api/task/pin',{method:'POST',body:JSON.stringify({id,pinned})}).then(()=>load(true)).then(()=>{toast(pinned?'已置顶到最前':'已取消置顶');flashTask(id)}).catch(showError)}
 const NEXT={todo:'doing',doing:'review',review:'done'};
 function matchF(t){if(F.status&&t.status!==F.status)return false;if(F.cat&&(t.category||'')!==F.cat)return false;if(F.owner){const o=+F.owner;if(!((t.owners||[]).includes(o)||(t.collaborators||[]).includes(o)||t.nodes.some(n=>n.member_id===o)))return false;}return true;}
-function onFilter(){const o=document.getElementById('fOwner'),c=document.getElementById('fCat'),s=document.getElementById('fStatus');F.owner=o.value;F.cat=c.value;F.status=s.value;saveFilters();render();}
-function onSort(){SORT=document.getElementById('fSort').value;saveFilters();render();}
+function onFilter(){const o=document.getElementById('fOwner'),c=document.getElementById('fCat'),s=document.getElementById('fStatus');F.owner=o.value;F.cat=c.value;F.status=s.value;saveFilters();render();softIn()}
+function onSort(){SORT=document.getElementById('fSort').value;saveFilters();render();softIn()}
 const PRANK={高:0,中:1,低:2};
 function dueKey(t){return t.due_date?new Date(t.due_date).getTime():9999999999999;}
 function priorityRank(p){return PRANK[p]??1;}
@@ -1268,7 +1315,11 @@ function openDetail(id,fromUnread,fromAssign,synced,noFocus){
   h+='<div id="cmtList" class="cmtlist" aria-live="polite"><div class="ddesc-empty">加载…</div></div>';
   h+='<div class="dsec">动态记录</div><div id="actList" class="actlist"><div class="ddesc-empty">加载…</div></div>';
   h+=`</div><div class="box-ft dfoot">${canNext?`<button class="pri" onclick="advanceStatus(${t.id},'${NEXT[t.status]}')">推进到「${({doing:'进行中',review:'待验收',done:'已完成'})[NEXT[t.status]]}」→</button>`:''}${canEdit?`<button class="ghost" onclick="closeBox('mDetail');openTask(${t.id})">✎ 编辑</button>`:''}${canEdit?`<button class="danger" onclick="closeBox('mDetail');delTask(${t.id})">删除</button>`:''}<button class="ghost" onclick="closeBox('mDetail')">关闭</button></div>`;
-  document.getElementById('mDetailBox').innerHTML=h;openBox('mDetail',{focus:!noFocus});loadComments(t.id,freshSince);loadActivity(t.id);
+  document.getElementById('mDetailBox').innerHTML=h;
+  // V1.16：详情已在打开状态时切换到另一条事项，重播一次弹层入场，避免内容“瞬变”
+  const _mDetail=document.getElementById('mDetail'),_mDetailBox=document.getElementById('mDetailBox');
+  if(_mDetail&&_mDetail.classList.contains('on')&&_mDetailBox&&!_mDetail.classList.contains('closing')&&!reduceMotion()){_mDetailBox.style.animation='none';void _mDetailBox.offsetWidth;_mDetailBox.style.animation=''}
+  openBox('mDetail',{focus:!noFocus});loadComments(t.id,freshSince);loadActivity(t.id);
   if(fromUnread)setTimeout(()=>{if(!modalIsOpen('mDetail')||CMT_TASK!==t.id)return;const target=document.querySelector('#cmtList .cmt.new')||document.getElementById('cmtList');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
   else if(fromAssign)setTimeout(()=>{if(!modalIsOpen('mDetail')||CMT_TASK!==t.id)return;const target=document.querySelector('#mDetail .node.new-assign');if(target)try{target.scrollIntoView({behavior:reduceMotion()?'auto':'smooth',block:'center'})}catch(_){}},140);
   var _ci=document.getElementById('cmtInput');if(_ci)_ci.onkeydown=function(e){if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();addComment(t.id);}};
@@ -1378,8 +1429,18 @@ function buildTaskForm(t,id){
     tNodes.innerHTML=t.nodes.map(n=>nodeRowForm(n,ms)).join('');t_desc.value=t.description||'';tLinks.innerHTML=(t.links||[]).map(linkRowForm).join('');
   }else{const bossF=ROLE==='boss';mtTitle.textContent=bossF?'发起 / 分派工作':'发起工作';t_id.value='';t_title.value='';t_cat.value='后勤';t_pri.value='中';t_st.value='todo';t_due.value=addday(DATA.today,3);if(bossF){if(ms[0])t_owner.value=ms[0].id}else{if(ms.some(m=>m.id===DATA.me))t_owner.value=DATA.me;else if(ms[0])t_owner.value=ms[0].id}tNodes.innerHTML='';t_desc.value='';tLinks.innerHTML='';}
   const isEdit=!!t;
+  // V1.16：成员编辑已有任务时，成员关系（主办 / 协作 / 节点执行人）锁定——
+  // 否则可删掉协作人、把别人的节点改派给自己，让任务变成“只涉本人”后直接完结，绕过负责人审批。
+  const addNodeBtn=document.querySelector('#mTask button[onclick="addNode()"]');
+  t_owner.disabled=false;if(addNodeBtn)addNodeBtn.style.display='';
+  t_collab.querySelectorAll('.chip').forEach(c=>c.classList.remove('locked'));
+  if(isEdit&&ROLE!=='boss'){
+    t_owner.disabled=true;if(addNodeBtn)addNodeBtn.style.display='none';
+    t_collab.querySelectorAll('input').forEach(i=>{i.disabled=true;i.closest('.chip').classList.add('locked')});
+    tNodes.querySelectorAll('.nrow').forEach(r=>{const s=r.querySelector('.nmem');if(s)s.disabled=true;const d=r.querySelector('button.mini');if(d)d.style.display='none'});
+  }
   try{const ah=document.getElementById('t_apprhint');if(ah){
-    if(isEdit){ah.style.display='block';ah.textContent=ROLE==='boss'?'ℹ️ 你正在编辑已有任务，保存后修改立即生效。':'ℹ️ 你正在编辑自己主办的任务，保存后修改立即生效；若将状态改为「已完成」且任务仍涉及其他同事，将提交负责人审核，批准后才完结。';}
+    if(isEdit){ah.style.display='block';ah.textContent=ROLE==='boss'?'ℹ️ 你正在编辑已有任务，保存后修改立即生效。':'ℹ️ 你正在编辑自己主办的任务：标题、说明、截止、优先级、链接保存后立即生效；成员的增减与节点改派需负责人操作（已锁定）。若改成「已完成」且任务仍涉及其他同事，将提交负责人完结审核。';}
     else{ah.style.display=ROLE==='boss'?'none':'block';ah.textContent='ℹ️ 只涉及你本人的工作保存后立即发布；主办人、协作参与人或节点指派了其他同事时，将提交负责人审核，批准后才发布。';}
   }}catch(e){}
   const sb=document.getElementById('t_save');if(sb){sb.disabled=TASK_LOCK_LOST;sb.textContent=isEdit?(ROLE==='boss'?'保存并分派':'保存修改'):(ROLE==='boss'?'保存并分派':'提交发布')}
@@ -1392,8 +1453,12 @@ function saveTask(){if(TASK_SUBMITTING)return;const title=t_title.value.trim();i
   const nodes=[...tNodes.querySelectorAll('.nrow')].map(r=>({id:+r.dataset.nid||null,name:r.querySelector('.nname').value.trim(),member_id:+r.querySelector('.nmem').value,due_date:r.querySelector('.ndue').value||null,done:r.querySelector('.ndone')?r.querySelector('.ndone').value==='true':false})).filter(n=>n.name);
   if(nodes.some(n=>!n.member_id)){t_msg.textContent='请为每个节点选择执行人';return}
   const links=[...tLinks.querySelectorAll('.lrow')].map(r=>({name:r.querySelector('.lname').value.trim(),url:r.querySelector('.lurl').value.trim()})).filter(x=>x.url);
-  const body={title,category:t_cat.value,priority:t_pri.value,status:t_st.value,due_date:t_due.value||null,owners:[owner],collaborators:collab,nodes,ttype:collab.length?'collab':'independent',description:(t_desc.value||'').trim(),links};
   const isEdit=+t_id.value;
+  // 成员编辑已有任务时成员关系已锁定：不提交 owners/collaborators/ttype，交由服务端保持原样，
+  // 避免单人主办的表单把多人主办/协作关系覆盖掉（服务端也会拒绝成员改成员关系）。
+  const memberEdit=!!isEdit&&ROLE!=='boss';
+  const body={title,category:t_cat.value,priority:t_pri.value,status:t_st.value,due_date:t_due.value||null,nodes,description:(t_desc.value||'').trim(),links};
+  if(!memberEdit){body.owners=[owner];body.collaborators=collab;body.ttype=collab.length?'collab':'independent'}
   if(isEdit){if(!TASK_LOCK||TASK_LOCK_LOST||TASK_LOCK.task_id!==isEdit){markTaskLockLost(new Error('编辑权已失效'));return}body.id=isEdit;body.node_delete=(t_ndel.value?t_ndel.value.split(','):[]).map(Number).filter(Boolean);body.lock_token=TASK_LOCK.token}
   const payload=JSON.stringify(body);if(TASK_SUBMIT_BODY!==payload){TASK_SUBMIT_BODY=payload;TASK_SUBMIT_KEY=newKey()}
   const key=TASK_SUBMIT_KEY;TASK_SUBMITTING=true;const sb=document.getElementById('t_save');if(sb){sb.disabled=true;sb.textContent='保存中…'}

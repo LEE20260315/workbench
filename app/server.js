@@ -337,6 +337,47 @@ async function canEditTask(v, taskId) {
   if (v.role === 'boss') return true;
   return isTaskOwner(v, taskId);
 }
+// V1.16：非负责人编辑已有任务时，不得改变“涉他”成员关系。
+// 否则主办人可自己删协作人/把别人的节点改派给自己，使任务变成 solo 后直接完结，
+// 或把别人拉进来而不走发布审批，整套审批形同虚设。
+async function memberRelationGuard(v, id, b) {
+  const me = +v.m;
+  const sameSet = (a, c) => a.length === c.length && a.every(x => c.includes(x));
+  const tm = await getRows('task_members', `task_id=eq.${+id}&select=member_id,is_owner`);
+  if (Array.isArray(b.owners)) {
+    const want = [...new Set(b.owners.map(Number).filter(Boolean))];
+    const cur = [...new Set(tm.filter(x => x.is_owner === true).map(x => +x.member_id))];
+    if (!sameSet(want, cur)) return '主办成员的变更需由负责人操作';
+  }
+  if (Array.isArray(b.collaborators)) {
+    const want = [...new Set(b.collaborators.map(Number).filter(Boolean))];
+    const cur = [...new Set(tm.filter(x => x.is_owner !== true).map(x => +x.member_id))];
+    if (!sameSet(want, cur)) return '协作参与人的增减需由负责人操作';
+  }
+  if (Array.isArray(b.nodes) || Array.isArray(b.node_delete)) {
+    const old = await getRows('nodes', `task_id=eq.${+id}&select=id,member_id,done`);
+    const byId = {};
+    for (const n of old) byId[+n.id] = { m: n.member_id == null ? null : +n.member_id, done: !!n.done };
+    for (const nid of (b.node_delete || []).map(Number).filter(Boolean)) {
+      const o = byId[nid];
+      if (o && o.m !== null && o.m !== me) return '只能删除自己负责的节点，删除他人节点需由负责人操作';
+    }
+    for (const n of (b.nodes || [])) {
+      if (!n || !String(n.name || '').trim()) continue;
+      const nextM = n.member_id ? +n.member_id : null;
+      if (!n.id) { if (nextM && nextM !== me) return '把节点指派给其他同事需由负责人操作'; continue; }
+      const o = byId[+n.id];
+      if (!o) continue;
+      // 执行人原样保留（含他人节点）允许；只要改动涉及他人即拦截
+      if (nextM !== o.m) {
+        const involvesOther = (o.m !== null && o.m !== me) || (nextM !== null && nextM !== me);
+        if (involvesOther) return '改派节点执行人需由负责人操作';
+      }
+      if (!!n.done !== o.done && o.m !== null && o.m !== me) return '他人负责的节点不能代勾，需由负责人操作';
+    }
+  }
+  return null;
+}
 // 把某任务仍待审的完结申请统一置为 status（approved/withdrawn/invalid），备注 note。
 async function closePendingComplete(taskId, status, note, by, exceptId) {
   for (const a of (await getApprovals())) {
@@ -1023,6 +1064,10 @@ const server = http.createServer(async (req, res) => {
       const acc = await taskAccess(v, id);
       if (acc !== 200) return json(res, acc, { error: accessError(acc) });
       if (!(await canEditTask(v, id))) return json(res, 403, { error: '仅负责人或任务主办人可编辑任务' });
+      if (!isBoss) {
+        const deny = await memberRelationGuard(v, id, b);
+        if (deny) return json(res, 403, { error: deny });
+      }
       if (b.priority && !PRIORITIES.includes(b.priority)) return json(res, 400, { error: '优先级只能是高/中/低' });
       const lk = await beginTaskWrite(v, id, b.lock_token);
       if (lk.error) return json(res, lk.error.status, lk.error.body);

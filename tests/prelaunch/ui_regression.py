@@ -2079,6 +2079,126 @@ def main():
                 import traceback; traceback.print_exc()
                 record("MOB-GATE", "V1.11 手机几何与交互门禁", False, f"{type(e).__name__}: {str(e)[:500]}", "high")
 
+            # UI-51：V1.16 人员视图分段切换（紧凑卡墙↔全明细、我的顺序↔按工作压力排）
+            # 必须有滑动指示器 + 过渡动效，且桌面与手机同一套手感
+            try:
+                seg51 = {}
+                for tag51, vw, vh, mob in (("desk", 1440, 900, False), ("mob", 390, 844, True)):
+                    c51 = browser.new_context(viewport={"width": vw, "height": vh}, is_mobile=mob, has_touch=mob,
+                                              locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="no-preference")
+                    p51 = c51.new_page(); attach(p51, f"v115-seg-{tag51}")
+                    p51.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                    p51.wait_for_selector("#login", state="visible", timeout=30000)
+                    login_ui(p51, "负责人", "boss-code")
+                    wait_app(p51, "负责人视图")
+                    close_setup_if_open(p51, f"负责人-seg-{tag51}")
+                    click_view(p51, "people")
+                    p51.wait_for_timeout(400)
+                    m51 = p51.evaluate("""() => {
+                      const seg=document.querySelector('.pw-seg[aria-label="人员视图显示模式"]');
+                      const sort=document.querySelector('.pw-seg[aria-label="人员排序方式"]');
+                      const pick=w=>{const ind=w?w.querySelector('.pw-ind'):null;const on=w?w.querySelector('button.on'):null;
+                        return {has:!!ind,show:!!ind&&ind.classList.contains('show'),w:ind?+parseFloat(ind.style.width||0):0,
+                                dur:ind?getComputedStyle(ind).transitionDuration:'',bg:on?getComputedStyle(on).backgroundColor:'',
+                                label:on?on.textContent.trim():''}};
+                      return {mode:pick(seg), sort:pick(sort)};
+                    }""")
+                    # 点「全明细视图」→ 整块重建 DOM，指示器应从旧位置滑过去、内容层淡入
+                    p51.locator('.pw-seg[aria-label="人员视图显示模式"] button').filter(has_text="全明细视图").first.click()
+                    p51.wait_for_timeout(80)
+                    mid = p51.evaluate("""() => {
+                      const app=document.getElementById('app');
+                      const seg=document.querySelector('.pw-seg[aria-label="人员视图显示模式"]');
+                      return {mode:PEOPLE_MODE, appAnim:getComputedStyle(app).animationName, ind:!!(seg&&seg.querySelector('.pw-ind'))};
+                    }""")
+                    p51.wait_for_timeout(450)
+                    after = p51.evaluate("""() => {
+                      const seg=document.querySelector('.pw-seg[aria-label="人员视图显示模式"]');
+                      const on=seg?seg.querySelector('button.on'):null;
+                      return {label:on?on.textContent.trim():'', grid:!!document.querySelector('#app .grid .card'), mode:PEOPLE_MODE};
+                    }""")
+                    p51.locator('.pw-seg[aria-label="人员视图显示模式"] button').filter(has_text="紧凑卡墙").first.click()
+                    p51.wait_for_timeout(450)
+                    back = p51.evaluate("""() => ({mode:PEOPLE_MODE, cards:document.querySelectorAll('#app .pw-card').length,
+                        ind:!!document.querySelector('.pw-seg[aria-label="人员视图显示模式"] .pw-ind')})""")
+                    seg51[tag51] = {"before": m51, "mid": mid, "after": after, "back": back}
+                    c51.close()
+                d51, o51 = seg51["desk"], seg51["mob"]
+                ok51 = (d51["before"]["mode"]["has"] and d51["before"]["mode"]["show"] and d51["before"]["mode"]["w"] > 20
+                        and d51["before"]["mode"]["dur"] not in ("0s", "")
+                        and d51["before"]["sort"]["has"] and d51["before"]["sort"]["show"] and d51["before"]["sort"]["w"] > 20
+                        and d51["mid"]["appAnim"] == "viewIn" and d51["mid"]["ind"]
+                        and d51["after"]["label"] == "全明细视图" and d51["after"]["grid"]
+                        and d51["back"]["mode"] == "wall" and d51["back"]["cards"] > 0 and d51["back"]["ind"]
+                        and o51["before"]["mode"]["has"] and o51["before"]["mode"]["show"] and o51["before"]["mode"]["w"] > 20
+                        and o51["mid"]["appAnim"] == "viewIn" and o51["after"]["label"] == "全明细视图"
+                        and o51["back"]["mode"] == "wall" and o51["back"]["cards"] > 0)
+                record("UI-51", "V1.16 人员视图分段切换：紧凑卡墙↔全明细/排序指示器滑动过渡，桌面与手机同一套动效",
+                       ok51, f"desk={d51} mob={o51}", "medium")
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-51", "V1.16 分段切换指示器与过渡动效", False, f"{type(e).__name__}: {str(e)[:400]}", "medium")
+
+            # UI-52：V1.16 成员编辑自己主办任务时，成员关系锁定（主办/协作/节点执行人不可改、不能加删节点），
+            # 但标题等基础字段仍能保存——防止删协作人变 solo 后绕过完结审批
+            id52 = None
+            try:
+                bt52 = api_login(BASE, "负责人", "boss-code")
+                st52, js52 = api(BASE, "/api/task/add", {"title": TAG + "_成员编辑锁", "owners": [2], "collaborators": [3],
+                                                         "nodes": [{"name": "外人节点", "member_id": 3}, {"name": "本人节点", "member_id": 2}]}, token=bt52)
+                id52 = js52.get("task_id") if isinstance(js52, dict) else None
+                c52 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN",
+                                          timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p52 = c52.new_page(); attach(p52, "v115-member-edit-lock")
+                p52.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                p52.wait_for_selector("#login", state="visible", timeout=30000)
+                login_ui(p52, "张三", "zhangsan-code")
+                wait_app(p52, "个人视图")
+                close_setup_if_open(p52, "张三-52")
+                p52.wait_for_function("(tid) => typeof DATA!=='undefined' && !!DATA.tasks.find(t=>t.id===tid)", arg=id52, timeout=15000)
+                p52.evaluate("(tid) => openTask(tid)", id52)
+                p52.wait_for_selector("#mTask.on", timeout=10000)
+                p52.wait_for_timeout(300)
+                lock52 = p52.evaluate("""() => {
+                  const addBtn=document.querySelector('#mTask button[onclick="addNode()"]');
+                  const delBtns=[...document.querySelectorAll('#tNodes .nrow button.mini')].filter(b=>b.getClientRects().length);
+                  return {ownerDis:document.getElementById('t_owner').disabled,
+                          collabAll:[...document.querySelectorAll('#t_collab input')].every(i=>i.disabled),
+                          collabN:document.querySelectorAll('#t_collab input').length,
+                          nmemAll:[...document.querySelectorAll('#tNodes .nmem')].every(s=>s.disabled),
+                          nmemN:document.querySelectorAll('#tNodes .nmem').length,
+                          addHidden:addBtn?addBtn.style.display:'missing',
+                          delVisible:delBtns.length,
+                          hint:(document.getElementById('t_apprhint')||{}).textContent||''};
+                }""")
+                new_title = TAG + "_成员编辑锁_已改名"
+                p52.locator("#t_title").fill(new_title)
+                p52.locator("#t_save").click()
+                p52.wait_for_function("() => !document.getElementById('mTask').classList.contains('on')", timeout=15000)
+                p52.wait_for_timeout(600)
+                bt52b = api_login(BASE, "负责人", "boss-code")
+                st_b, bs = api(BASE, "/api/bootstrap", token=bt52b)
+                t52 = next((t for t in (bs.get("tasks") or []) if t.get("id") == id52), None)
+                keep52 = bool(t52) and t52.get("title") == new_title and t52.get("owners") == [2] and sorted(t52.get("collaborators") or []) == [3] \
+                    and sorted(n.get("member_id") for n in (t52.get("nodes") or [])) == [2, 3]
+                ok52 = (lock52["ownerDis"] and lock52["collabAll"] and lock52["collabN"] >= 1
+                        and lock52["nmemAll"] and lock52["nmemN"] == 2
+                        and lock52["addHidden"] == "none" and lock52["delVisible"] == 0
+                        and "需负责人操作" in lock52["hint"] and keep52)
+                shot(p52, "ui52-member-edit-lock.png")
+                record("UI-52", "V1.16 成员编辑本人主办任务：成员关系锁定（主办/协作/节点执行人不可改、不能增删节点）但标题可保存、成员关系不变",
+                       ok52, f"lock={lock52} keep={keep52} task={t52}", "high")
+                c52.close()
+            except Exception as e:  # noqa: BLE001
+                import traceback; traceback.print_exc()
+                record("UI-52", "V1.16 成员编辑表单成员关系锁定", False, f"{type(e).__name__}: {str(e)[:400]}", "high")
+            finally:
+                try:
+                    if id52:
+                        api(BASE, "/api/task/delete", {"id": id52}, token=api_login(BASE, "负责人", "boss-code"))
+                except Exception:
+                    pass
+
             browser.close()
     finally:
         save_results()

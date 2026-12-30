@@ -1352,6 +1352,30 @@ async function main() {
       return '主办人可编辑/取锁/续期；非主办 403；协作任务编辑完结转审批且不走后门；本人任务直接完结';
     });
 
+    await test('SRV-35', '成员编辑不能改成员关系：删协作/加主办/改派他人节点/删他人节点均 403，改标题与保留原样节点仍 200', async () => {
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: '成员关系越权测试', owners: [2], collaborators: [3], nodes: [{ name: '李四节点', member_id: 3 }, { name: '张三节点', member_id: 2 }] } });
+      eq(add.status, 200, '创建协作任务');
+      const tid = add.data.task_id;
+      const liNode = db.nodes.find(n => +n.task_id === +tid && +n.member_id === 3);
+      const zhangNode = db.nodes.find(n => +n.task_id === +tid && +n.member_id === 2);
+      ok(!!liNode && !!zhangNode, '两侧节点已建立');
+      eq((await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: tid, owners: [2], collaborators: [] } })).status, 403, '主办人不能删协作人（防变成 solo 直接完结）');
+      eq((await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: tid, owners: [2, 4] } })).status, 403, '主办人不能加主办');
+      eq((await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: tid, nodes: [{ id: liNode.id, name: '李四节点', member_id: 2 }] } })).status, 403, '主办人不能把他人节点改派给自己');
+      eq((await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: tid, nodes: [], node_delete: [liNode.id] } })).status, 403, '主办人不能删他人节点');
+      eq((await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: tid, nodes: [{ name: '新派给李四', member_id: 3 }] } })).status, 403, '主办人不能把新节点派给他人');
+      eq(db.task_members.filter(x => +x.task_id === +tid && x.is_owner === false && +x.member_id === 3).length, 1, '协作关系未被改动');
+      eq(+db.nodes.find(n => n.id === liNode.id).member_id, 3, '他人节点执行人未变');
+      const keep = await api('POST', '/api/task/update', { token: ctx.zhang, body: { id: tid, title: '成员关系越权测试-已改名', nodes: [{ id: liNode.id, name: '李四节点', member_id: 3 }, { id: zhangNode.id, name: '张三节点改', member_id: 2 }] } });
+      eq(keep.status, 200, '原样保留他人节点时允许保存');
+      eq(db.tasks.find(t => +t.id === +tid).title, '成员关系越权测试-已改名', '标题已更新');
+      eq(+db.nodes.find(n => n.id === liNode.id).member_id, 3, '原样保存后他人节点仍未变');
+      // 负责人不受限
+      eq((await api('POST', '/api/task/update', { token: ctx.boss, body: { id: tid, owners: [2], collaborators: [] } })).status, 200, '负责人可改成员关系');
+      await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: tid } });
+      return '成员改成员关系/改派/删他人节点全 403；标题与保留原样节点 200；负责人不受限';
+    });
+
     await test('SRV-26', '登出吊销持久化：token_revoke 写入 settings；重启后的新进程仍拒绝旧令牌（P2-4）', async () => {
       const w = await token('王五', 'wangwu-code');
       eq((await api('GET', '/api/bootstrap', { token: w })).status, 200, '登出前王五令牌可用');
