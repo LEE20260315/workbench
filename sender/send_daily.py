@@ -21,11 +21,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CFG = os.path.join(HERE, "reminder_config.json")
 USAGE = """用法（必须且只能指定一个模式）：
   python send_daily.py --send        正式发送提醒邮件（显式确认发送）
+  python send_daily.py --send-extra  16:30 增量提醒：只发「新分派待处理」与未读沟通
+  python send_daily.py --weekly      给 owner_email 发送上周工作周报
   python send_daily.py --dry-run     演练，不连接 SMTP、不写发送状态
   python send_daily.py --test-self   只给 owner_email 发送一封样例自检
   python send_daily.py --help        显示本帮助
 未知参数或没有参数时不会发送任何邮件，并以退出码 2 结束。"""
-MODES = {"--send": "send", "--dry-run": "dry", "--test-self": "test"}
+MODES = {"--send": "send", "--send-extra": "send_extra", "--weekly": "weekly", "--dry-run": "dry", "--test-self": "test"}
 
 
 class ApiError(RuntimeError):
@@ -92,23 +94,30 @@ def render_html(name, today, entries, site):
     groups = OrderedDict()
     for e in entries:
         key = (e.get("cat", "任务"), e.get("task", ""))
-        g = groups.setdefault(key, {"nodes": [], "task_overdue": None, "approvals": [], "comments": []})
+        g = groups.setdefault(key, {"nodes": [], "task_overdue": None, "approvals": [], "comments": [], "escalates": []})
         if e.get("type") == "node":
             g["nodes"].append(e)
         elif e.get("type") == "approval":
             g["approvals"].append(e)
         elif e.get("type") == "comment":
             g["comments"].append(e)
+        elif e.get("type") == "escalate":
+            g["escalates"].append(e)
         else:
             g["task_overdue"] = e
     RED = "#c15b4d"; AMBER = "#b3853f"
     cards = []
     for (cat, task), g in groups.items():
-        od = bool(g["task_overdue"]) or bool(g.get("approvals")) or any(n.get("overdue") for n in g["nodes"])
+        od = bool(g["task_overdue"]) or bool(g.get("approvals")) or bool(g.get("escalates")) or any(n.get("overdue") for n in g["nodes"])
         bar = RED if od else AMBER
         inner = []
         if g["task_overdue"]:
-            inner.append("<div style='margin:3px 0;color:%s;font-weight:700;font-size:14px'>整体 %s（你负责）</div>" % (RED, esc(g["task_overdue"]["tag"])))
+            inner.append("<div style='margin:3px 0;color:%s;font-weight:700;font-size:14px'>%s（你负责）</div>" % (RED, esc(g["task_overdue"]["tag"])))
+        for es in g.get("escalates") or []:
+            titles = "、".join([str(x) for x in (es.get("titles") or [])][:8])
+            inner.append("<div style='margin:6px 0;font-size:14px;color:#3d382f'>· %d 项%s<span style='color:%s;font-weight:700;margin-left:8px'>%s</span></div>%s"
+                         % (int(es.get("count") or 0), esc(es.get("task", "逾期超过 3 天")), RED, esc(es.get("tag", "")),
+                            ("<div style='margin:4px 0 0 14px;font-size:13px;color:#6c675d'>%s</div>" % esc(titles)) if titles else ""))
         for ap in g.get("approvals") or []:
             titles = "、".join([str(x) for x in (ap.get("titles") or [])][:8])
             inner.append("<div style='margin:6px 0;font-size:14px;color:#3d382f'>· %d 项待处理<span style='color:%s;font-weight:700;margin-left:8px'>%s</span></div>%s"
@@ -260,6 +269,43 @@ def prune_state(state, today):
             del state[k]
 
 
+def send_weekly(c, site, hdr, rep):
+    """F5：上周工作周报（只发 owner_email；空数据也发，明确写“上周无完成项”）。"""
+    to = c.get("owner_email") or c.get("smtp_user")
+    if not to or "@" not in str(to):
+        print("配置错误：--weekly 需要 owner_email 作为收件人", file=sys.stderr)
+        return 1
+    frm, to_ = rep.get("from", ""), rep.get("to", "")
+    done, od, nw = rep.get("done") or [], rep.get("overdue") or [], rep.get("due_next_week") or []
+    lines = ["【工作台】上周工作周报 %s ~ %s" % (frm, to_), ""]
+    lines.append("一、上周完成（%d 项）" % len(done))
+    lines += ["· %s（%s）" % (d.get("title"), str(d.get("completed_at") or "")[:10]) for d in done] or ["· 上周无完成项"]
+    lines += ["", "二、当前逾期（%d 项）" % len(od)]
+    lines += ["· %s（截止 %s）" % (d.get("title"), d.get("due_date")) for d in od] or ["· 无逾期"]
+    lines += ["", "三、本周到期（%d 项）" % len(nw)]
+    lines += ["· %s（截止 %s）" % (d.get("title"), d.get("due_date")) for d in nw] or ["· 本周暂无到期"]
+    lines += ["", "────────────", "打开工作台查看：%s" % site]
+    body = "\n".join(lines)
+    try:
+        srv = smtplib.SMTP_SSL(c.get("smtp_host", "smtp.qq.com"), c.get("smtp_port", 465), timeout=30)
+        try:
+            srv.login(c["smtp_user"], c["smtp_pass"])
+            srv.sendmail(c["smtp_user"], [to], build_msg(c["boss_name"], to, "【工作台】上周工作周报 %s ~ %s" % (frm, to_), body, c["smtp_user"]))
+        finally:
+            try:
+                srv.quit()
+            except Exception:
+                pass
+    except KeyError as e:
+        print("配置错误：--weekly 缺少 SMTP 配置项 %s" % e, file=sys.stderr)
+        return 1
+    except Exception as e:
+        print("周报发送失败：%s" % e, file=sys.stderr)
+        return 1
+    print("✅ 周报已发往：", to, "；完成 %d / 逾期 %d / 本周到期 %d" % (len(done), len(od), len(nw)))
+    return 0
+
+
 def main(argv=None):
     mode = parse_mode(sys.argv[1:] if argv is None else argv)
     if mode is None:
@@ -279,19 +325,29 @@ def main(argv=None):
         print("配置错误：缺少 boss_name 或 boss_code", file=sys.stderr)
         return 1
 
+    channel = "extra" if mode == "send_extra" else "email"
     try:
         tok = http_json(site + "/api/login", {"name": c["boss_name"], "code": c["boss_code"]}, {"Content-Type": "application/json"})
         if not isinstance(tok, dict) or not tok.get("token"):
             raise ApiError((tok or {}).get("error") if isinstance(tok, dict) else "登录响应格式不正确")
         hdr = {"Authorization": "Bearer " + tok["token"]}
-        pend = http_json(site + "/api/pending", headers=hdr)
-        if not isinstance(pend, dict) or not isinstance(pend.get("items"), list):
-            raise ApiError("待发送清单响应格式不正确")
+        if mode == "weekly":
+            rep = http_json(site + "/api/report/weekly", headers=hdr)
+            if not isinstance(rep, dict) or not isinstance(rep.get("counts"), dict):
+                raise ApiError("周报响应格式不正确")
+        else:
+            pend = http_json(site + "/api/pending" + ("?channel=extra" if channel == "extra" else ""), headers=hdr)
+            if not isinstance(pend, dict) or not isinstance(pend.get("items"), list):
+                raise ApiError("待发送清单响应格式不正确")
     except ApiError as e:
         print("登录或获取待发送清单失败：%s" % e)
         return 1
+
+    if mode == "weekly":
+        return send_weekly(c, site, hdr, rep)
+
     items = pend.get("items", []); today = pend.get("today", "")
-    print("登录成功：%s；今日待发送：%d 人" % (c["boss_name"], len(items)))
+    print("登录成功：%s；%s待发送：%d 人" % (c["boss_name"], "16:30 增量" if channel == "extra" else "今日", len(items)))
     for it in items:
         print("   -", it.get("name"), it.get("email"))
     for ex in (pend.get("excluded") or []):
@@ -395,7 +451,7 @@ def main(argv=None):
             if not email or "@" not in str(email):
                 skipped.append(name + "（无/错误邮箱）")
                 continue
-            key = state_key(today, it["member_id"])
+            key = state_key(today, it["member_id"], channel)
             rec = state.get(key) or {}
             if rec.get("status") == "unconfirmed":
                 print("跳过重发：%s 上次邮件已发出，只是尚未补确认成功" % name)
@@ -418,7 +474,7 @@ def main(argv=None):
             msg = build_msg(name, email, "【工作台】%s 今日待办 %s" % (name, today), body, from_email, is_html)
             now = datetime.now(timezone.utc).isoformat()
             state[key] = {"status": "sending", "member_id": it["member_id"], "name": name, "email": email,
-                          "channel": "email", "started_at": now}
+                          "channel": channel, "started_at": now}
             try:
                 save_state(state_file, state)
             except Exception as e:
@@ -445,7 +501,7 @@ def main(argv=None):
                 uncertain.append(name)
                 break
             try:
-                confirm_sent(site, hdr, it["member_id"])
+                confirm_sent(site, hdr, it["member_id"], channel)
             except Exception as e:
                 print("邮件已发出但工作台确认失败，下次只补确认、不重发：%s %s" % (name, e))
                 unconfirmed.append(name)
@@ -466,7 +522,8 @@ def main(argv=None):
     # always＝每天都发；off＝从不发。可在 reminder_config.json 里配 "summary_mode"。
     summary_mode = str(c.get("summary_mode") or "issues").lower()
     has_issues = bool(unconfirmed or uncertain or skipped)
-    want_summary = (summary_mode == "always") or (summary_mode == "issues" and has_issues)
+    # F3：16:30 增量不发汇总回执（避免一天两封回执），异常只写本机日志
+    want_summary = channel != "extra" and ((summary_mode == "always") or (summary_mode == "issues" and has_issues))
     if c.get("owner_email") and want_summary:
         summary = ("本邮件是工作台每日提醒的自动发信回执，不是待办，无需处理。\n"
                    "（回执频率可在 sender/reminder_config.json 里用 summary_mode 调整：issues=仅有异常时发（默认）/ always=每天都发 / off=关闭）\n\n")

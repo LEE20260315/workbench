@@ -40,10 +40,10 @@ def _mime_parts(raw):
     return subj, body
 
 
-def item(mid, name, email):
+def item(mid, name, email, entries=None):
     return {
         "member_id": mid, "name": name, "email": email,
-        "entries": [{"type": "node", "cat": "会务", "task": "会务接待", "node": "场地确认", "tag": "今天截止", "overdue": False}],
+        "entries": entries if entries is not None else [{"type": "node", "cat": "会务", "task": "会务接待", "node": "场地确认", "tag": "今天截止", "overdue": False}],
         "content": "fallback",
     }
 
@@ -53,6 +53,8 @@ class FakeApi:
 
     def __init__(self):
         self.items = []
+        self.extra_items = None      # /api/pending?channel=extra 的独立清单（None → 复用 items）
+        self.report = None           # /api/report/weekly 返回值
         self.today = TODAY
         self.confirm_fail = 0       # 接下来 N 次 /api/confirm 返回 500
         self.confirm_ok_false = False
@@ -81,14 +83,21 @@ class FakeApi:
             def do_GET(self):
                 with api.lock:
                     api.calls.append(("GET", self.path, None, self.headers.get("Authorization")))
-                if self.path != "/api/pending":
+                if self.path.startswith("/api/report/weekly"):
+                    if not self._auth_ok():
+                        return self._send(401, {"error": "unauthorized"})
+                    return self._send(200, api.report or {"from": "", "to": "", "done": [], "overdue": [],
+                                                          "due_next_week": [], "counts": {"done": 0, "overdue": 0, "due_next_week": 0}})
+                if not (self.path == "/api/pending" or self.path.startswith("/api/pending?channel=")):
                     return self._send(404, {"error": "not found"})
                 if not self._auth_ok():
                     return self._send(401, {"error": "unauthorized"})
                 if api.pending_fail:
                     return self._send(503, {"error": "pending temporarily unavailable"})
+                want_extra = self.path.endswith("channel=extra")
                 with api.lock:
-                    out = [it for it in api.items if it["member_id"] not in api.confirmed]
+                    src = (api.extra_items if (want_extra and api.extra_items is not None) else api.items)
+                    out = [it for it in src if it["member_id"] not in api.confirmed]
                 return self._send(200, {"today": api.today, "items": out})
 
             def do_POST(self):
@@ -420,6 +429,87 @@ def main():
             record("MAIL-15", "HTML 邮件模板渲染未读沟通与分类型审批卡片、页脚说明更新准确", ok, f"len={len(html)}", "medium")
         finally:
             apiM.close()
+
+        # 16. F3 16:30 增量：只取 ?channel=extra、确认写 channel=extra、不写 email 键、不发汇总、幂等
+        apiE = FakeApi()
+        apiE.items = [item(41, "全量甲", "a@test.local")]
+        apiE.extra_items = [item(42, "增量乙", "b@test.local",
+                                 entries=[{"type": "comment", "cat": "后勤", "task": "水电核算", "count": 1, "author": "负责人", "tag": "1 条未读沟通"}])]
+        try:
+            with SenderEnv(apiE, extra={"owner_email": "owner@test.local", "summary_mode": "always"}) as env:
+                r1 = env.run(["--send-extra"])
+                tos1 = [m["to"][0] for m in r1["mailbox"]]
+                gets = [c[1] for c in apiE.calls if c[0] == "GET"]
+                conf = [c[2] for c in apiE.calls if c[1] == "/api/confirm"]
+                r2 = env.run(["--send-extra"])
+                ok = (r1["code"] == 0 and tos1 == ["b@test.local"]
+                      and any(g.endswith("channel=extra") for g in gets)
+                      and conf and all((c or {}).get("channel") == "extra" for c in conf)
+                      and not [t for t in tos1 if t == "owner@test.local"]     # 增量不发汇总回执
+                      and f"{TODAY}|42|extra" not in (r1["state"] or {})
+                      and r2["code"] == 0 and len(r2["mailbox"]) == 0)          # 幂等：同一天第二次不重发
+            detail = f"tos={tos1}; conf={conf}; run2_mails={len(r2['mailbox'])}; state={r1['state']}"
+            empty_ok = True
+            apiE2 = FakeApi(); apiE2.items = [item(43, "全量丙", "c@test.local")]; apiE2.extra_items = []
+            try:
+                with SenderEnv(apiE2, extra={"owner_email": "owner@test.local"}) as env:
+                    r3 = env.run(["--send-extra"])
+                    empty_ok = r3["code"] == 0 and len(r3["mailbox"]) == 0 and not r3["instances"]
+            finally:
+                apiE2.close()
+            record("MAIL-16", "F3 --send-extra：只取 extra 清单、确认写 extra 通道、不发汇总、当天不重发、空清单不连 SMTP",
+                   ok and empty_ok, detail + f"; empty_exit/ok={empty_ok}", "high")
+        except Exception as e:
+            record("MAIL-16", "F3 --send-extra 增量模式", False, repr(e), "high")
+        finally:
+            apiE.close()
+
+        # 17. F5 --weekly：只发 owner_email，含完成/逾期/本周到期三段，空数据也发
+        apiW = FakeApi()
+        apiW.report = {"from": "2026-12-21", "to": "2026-12-27",
+                       "done": [{"title": "绿化养护", "completed_at": "2026-12-22T10:00:00+08:00"}],
+                       "overdue": [{"title": "水电核算", "due_date": "2026-12-26"}],
+                       "due_next_week": [{"title": "年会采购", "due_date": "2026-12-31"}],
+                       "counts": {"done": 1, "overdue": 1, "due_next_week": 1}}
+        try:
+            with SenderEnv(apiW, extra={"owner_email": "owner@test.local"}) as env:
+                r = env.run(["--weekly"])
+                tos = [m["to"][0] for m in r["mailbox"]]
+                subj, body = _mime_parts(r["mailbox"][0]["msg"]) if r["mailbox"] else ("", "")
+                ok = (r["code"] == 0 and tos == ["owner@test.local"]
+                      and "周报" in subj and "2026-12-21" in subj
+                      and "一、上周完成（1 项）" in body and "绿化养护" in body
+                      and "二、当前逾期（1 项）" in body and "水电核算" in body
+                      and "三、本周到期（1 项）" in body and "年会采购" in body)
+                apiW.report = {"from": "2026-12-21", "to": "2026-12-27", "done": [], "overdue": [],
+                               "due_next_week": [], "counts": {"done": 0, "overdue": 0, "due_next_week": 0}}
+                r2 = env.run(["--weekly"])
+                s2, b2 = _mime_parts(r2["mailbox"][0]["msg"]) if r2["mailbox"] else ("", "")
+                ok = ok and r2["code"] == 0 and "上周无完成项" in b2
+            record("MAIL-17", "F5 --weekly：只发 owner_email、三段分区与标题正确、空数据也发并写明上周无完成项", ok,
+                   f"to={tos}; subj={subj[:40]}; empty_ok={'上周无完成项' in (b2 or '')}", "medium")
+        except Exception as e:
+            record("MAIL-17", "F5 --weekly 周报", False, repr(e), "medium")
+        finally:
+            apiW.close()
+
+        # 18. F1/F2 新文案渲染：任务级「整体今天截止」不重复“整体”，升级条目按 N 项 + 标题呈现
+        apiR = FakeApi()
+        try:
+            with SenderEnv(apiR) as env:
+                mod = env.load_module()
+                html = mod.render_html("张三", TODAY, [
+                    {"type": "task", "cat": "行政", "task": "文件传送", "tag": "整体今天截止", "overdue": False},
+                    {"type": "task", "cat": "行政", "task": "档案归档", "tag": "整体已逾期2天", "overdue": True},
+                    {"type": "escalate", "cat": "逾期升级", "task": "逾期超过 3 天", "count": 2,
+                     "titles": ["绿化养护", "水电核算"], "tag": "已超3天", "overdue": True},
+                ], "https://workbench.test")
+            ok = ("整体今天截止（你负责）" in html and "整体 整体" not in html
+                  and "2 项逾期超过 3 天" in html and "绿化养护" in html and "已超3天" in html
+                  and "[逾期升级] 逾期超过 3 天" in html)
+            record("MAIL-18", "F1/F2 文案渲染：任务级截止不重复「整体」、升级条目显示 N 项+前 8 条标题", ok, f"len={len(html)}", "medium")
+        finally:
+            apiR.close()
 
         # 11. 状态文件损坏的检查在上面，此处再检查空 pending 的正式发送正常退出 0。
         api8 = FakeApi(); api8.items = []

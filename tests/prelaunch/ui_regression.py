@@ -3139,6 +3139,92 @@ def main():
                         pass
             record("UI-84", "E6 复制为新任务：详情有入口、副本标题带「（副本）」、状态待开始、任务与节点截止全空、原任务不变", ok84, det84, "medium")
 
+            # ---- UI-80：F7 诊断面板 + F8 微信禁用 + 示例邮箱标注 ----
+            ok80, det80 = False, ""
+            try:
+                c80 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p80 = c80.new_page(); attach(p80, "v117-diag")
+                p80.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p80, "负责人", "boss-code")
+                wait_app(p80, "负责人视图")
+                close_setup_if_open(p80, "boss-80")
+                click_view(p80, "admin")
+                p80.wait_for_selector("#remDiag", timeout=10000)
+                p80.wait_for_function("() => (document.getElementById('remDiag')||{}).textContent && document.getElementById('remDiag').textContent.includes('最近一次成功发信')", timeout=15000)
+                d80 = p80.evaluate("""() => ({diag:document.getElementById('remDiag').textContent.trim().slice(0,160),
+                  exMail:[...document.querySelectorAll('.amember .meta')].some(e=>e.textContent.includes('示例邮箱')),
+                  exWx:(()=>{const w=document.getElementById('f_wx'); if(!w)return null;
+                    const lab=w.closest('label'); return {disabled:w.disabled, txt:lab?lab.textContent.trim():'', checked:w.checked};})()})""")
+                c80.close()
+                ok80 = ("最近一次成功发信" in d80["diag"] and d80["exMail"]
+                        and d80["exWx"] and d80["exWx"]["disabled"] is True
+                        and "暂未启用" in d80["exWx"]["txt"] and d80["exWx"]["checked"] is False)
+                det80 = str(d80)
+            except Exception as e:  # noqa: BLE001
+                det80 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-80", "F7 诊断面板显示最近发信时间/将发与跳过名单；F8 微信汇总复选框禁用且文案「暂未启用」；示例邮箱单独标出", ok80, det80, "medium")
+
+            # ---- UI-82：G2 骨架屏（首屏有骨架、无「加载中…」文字、数据到达后消失） ----
+            ok82, det82 = False, ""
+            try:
+                raw = urllib.request.urlopen(BASE + "/", timeout=10).read().decode("utf-8", "replace")
+                i82 = raw.find('<div id="app">')
+                seg82 = raw[i82:i82 + 400] if i82 >= 0 else ""
+                sk_in_html = seg82.count('class="card sk"')
+                has_loading_text = ("加载中…" in seg82) or ('id="app"><div class="empty"' in raw)
+                c82 = browser.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", timezone_id="Asia/Shanghai", reduced_motion="reduce")
+                p82 = c82.new_page(); attach(p82, "v117-skeleton")
+                p82.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p82, "负责人", "boss-code")
+                wait_app(p82, "负责人视图")
+                p82.wait_for_function("() => document.querySelectorAll('#app .pw-card,#app .card').length > 0", timeout=20000)
+                after = p82.evaluate("() => ({sk:document.querySelectorAll('#app .sk').length, anim:getComputedStyle(document.querySelector('#app .sk .sk-l')||document.body).animationName})")
+                c82.close()
+                ok82 = sk_in_html >= 3 and (not has_loading_text) and after["sk"] == 0
+                det82 = f"html_sk={sk_in_html} loadingText={has_loading_text} after={after}"
+            except Exception as e:  # noqa: BLE001
+                det82 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-82", "G2 骨架屏：首屏含 3 个骨架卡且无「加载中…」文字，数据到达后骨架消失", ok82, det82, "low")
+
+            # ---- UI-83：G3 手机弹层标题栏下滑关闭（mDetail 关；mTask 不关；表单区下滑不关） ----
+            ok83, det83 = False, ""
+            try:
+                c83 = browser.new_context(viewport={"width": 390, "height": 844}, locale="zh-CN", timezone_id="Asia/Shanghai", is_mobile=True, has_touch=True, reduced_motion="reduce")
+                p83 = c83.new_page(); attach(p83, "v117-swipe")
+                p83.goto(BASE + "/", wait_until="domcontentloaded", timeout=30000)
+                login_ui(p83, "负责人", "boss-code")
+                wait_app(p83, "负责人视图")
+                close_setup_if_open(p83, "boss-83")
+                swipe = """(args) => {
+                  const modal=document.getElementById(args.id); const host=modal.querySelector(args.sel);
+                  const mk=(t,y)=>new TouchEvent(t,{bubbles:true,cancelable:true,touches:[new Touch({identifier:1,target:host,clientX:10,clientY:y,pageX:10,pageY:y})]});
+                  host.dispatchEvent(mk('touchstart',100)); host.dispatchEvent(mk('touchmove',100+args.dy)); host.dispatchEvent(mk('touchend',100+args.dy));
+                  return true;}"""
+                tid83 = p83.evaluate("() => {const t=DATA.tasks.find(x=>x.status!=='done'); return t?t.id:null}")
+                p83.evaluate("(tid) => openDetail(tid)", tid83)
+                p83.wait_for_selector("#mDetail.on", timeout=10000); p83.wait_for_timeout(400)
+                p83.evaluate(swipe, {"id": "mDetail", "sel": ".box-hd", "dy": 120})
+                p83.wait_for_timeout(900)
+                detail_closed = p83.evaluate("() => !document.getElementById('mDetail').classList.contains('on')")
+                # mTask 下滑不关闭
+                p83.evaluate("() => { if(window.MODAL_STACK&&MODAL_STACK.length) closeBox(modalTop()); openTask(0); }")
+                p83.wait_for_selector("#mTask.on", timeout=10000); p83.wait_for_timeout(400)
+                p83.evaluate(swipe, {"id": "mTask", "sel": ".box-hd", "dy": 120})
+                p83.wait_for_timeout(700)
+                task_kept = p83.evaluate("() => document.getElementById('mTask').classList.contains('on')")
+                # 表单区（.box-bd）下滑不关闭详情
+                p83.evaluate("() => { closeBox('mTask'); openDetail(DATA.tasks.find(x=>x.status!=='done').id); }")
+                p83.wait_for_selector("#mDetail.on", timeout=10000); p83.wait_for_timeout(500)
+                p83.evaluate(swipe, {"id": "mDetail", "sel": ".box-bd", "dy": 160})
+                p83.wait_for_timeout(700)
+                body_kept = p83.evaluate("() => document.getElementById('mDetail').classList.contains('on')")
+                c83.close()
+                ok83 = detail_closed and task_kept and body_kept
+                det83 = f"detailClosed={detail_closed} taskKept={task_kept} bodyKept={body_kept}"
+            except Exception as e:  # noqa: BLE001
+                det83 = f"{type(e).__name__}: {str(e)[:400]}"
+            record("UI-83", "G3 手机弹层下滑关闭：详情标题栏下滑 120px 关闭；mTask 不绑定；表单内容区下滑不关闭", ok83, det83, "medium")
+
             browser.close()
     finally:
         save_results()

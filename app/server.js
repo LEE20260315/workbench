@@ -752,7 +752,7 @@ async function bootstrapFor(v) {
   const assignUnread = computeAssignUnseen(tasks, +v.m, assignSeenTs).unread;
   return { today, role: v.role, me: +v.m, isBoss, me_profile: { name: meRow.name, email: meRow.email || '', category: meRow.category || '' }, members, tasks, approvals, unread_comments: cmtUnreadRes.unread, appr_result_unread: apprResultUnread, assign_unread: assignUnread };
 }
-async function computeReminders(v) {
+async function computeReminders(v, opts) {
   const mine = await assemble();
   const today = bjDate(); const warn = addDays(today, 1);
   const pool = v && v.role !== 'boss' ? mine.members.filter(m => m.id === +v.m) : mine.members;
@@ -776,7 +776,12 @@ async function computeReminders(v) {
           entries.push({ type: 'node', cat: t.category || '任务', task: t.title, node: n.name, tag, overdue: od });
         }
       }
-      if (t.owners.includes(m.id) && t.due_date && t.due_date < today) entries.push({ type: 'task', cat: t.category || '任务', task: t.title, tag: `整体已逾期${diff(today, t.due_date)}天`, overdue: true });
+      // F1：主办人任务整体「今天/明天截止」也进提醒（原先只在已逾期时提醒）
+      if (t.owners.includes(m.id) && t.due_date && t.due_date <= warn) {
+        const od = t.due_date < today;
+        const tag = od ? `整体已逾期${diff(today, t.due_date)}天` : (t.due_date === today ? '整体今天截止' : '整体明天截止');
+        entries.push({ type: 'task', cat: t.category || '任务', task: t.title, tag, overdue: od });
+      }
     }
     // 新分派/改派未完成节点并入每日提醒（按节点 id 与临期/逾期项去重；历史 assigned_at=NULL 的存量节点不算新派）
     const visForAssign = filterFor(mine, { role: m.role, m: m.id });
@@ -805,13 +810,29 @@ async function computeReminders(v) {
         const stale = allAppr.filter(a => a.status === 'pending' && a.kind === kind && a.created_at && Date.parse(a.created_at) < staleBefore);
         if (stale.length) entries.push({ type: 'approval', cat: '审批', task: label, kind, count: stale.length, titles: stale.slice(0, 8).map(a => a.title || ('#' + a.task_id)), tag: '已超24小时', overdue: true });
       }
+      // F2：逾期 ≥3 天的任务/节点汇总成一条，抄送负责人（独立类型，避免污染 24h 审批文案）
+      const escList = [];
+      for (const t of mine.tasks) {
+        if (t.status === 'done' || closingIds.has(+t.id) || !t.due_date) continue;
+        if (diff(today, t.due_date) >= 3) escList.push(t.title);
+        for (const n of t.nodes) { if (!n.done && n.due_date && diff(today, n.due_date) >= 3) escList.push(t.title + '「' + n.name + '」'); }
+      }
+      if (escList.length) entries.push({ type: 'escalate', cat: '逾期升级', task: '逾期超过 3 天', count: escList.length, titles: escList.slice(0, 8), tag: '已超3天', overdue: true });
+    }
+    // F3：16:30 增量提醒只保留「新分派待处理」与未读沟通（默认不传 opts 时行为不变）
+    if (opts && Array.isArray(opts.onlyKinds)) {
+      const keep = new Set(opts.onlyKinds);
+      const filtered = entries.filter(e => (e.type === 'comment' && keep.has('comment')) || (e.type === 'node' && e.tag === '新分派待处理' && keep.has('assign')));
+      entries.length = 0; entries.push(...filtered);
     }
     if (entries.length) {
       const plain = entries.map(e => e.type === 'node'
         ? `· [${e.cat}] ${e.task}\n      「${e.node}」 — ${e.tag}`
         : e.type === 'approval'
           ? `· [${e.cat}] ${e.count} 项${e.task}已超过 24 小时：${e.titles.join('、')}`
-          : e.type === 'comment'
+          : e.type === 'escalate'
+            ? `· [${e.cat}] ${e.count} 项${e.task}：${e.titles.join('、')}`
+            : e.type === 'comment'
             ? `· [未读沟通] ${e.task} — 有 ${e.count} 条新意见（最新：${e.author}），打开工作台查看`
             : `· [${e.cat}] ${e.task} — ${e.tag}（你负责）`).join('\n\n');
       items.push({
@@ -822,9 +843,11 @@ async function computeReminders(v) {
   }
   return { today, items };
 }
-async function pendingForSend() {
-  const { today, items } = await computeReminders(null);
-  const sent = await getRows('reminders', `run_date=eq.${today}&channel=eq.email&status=eq.sent&select=member_id`);
+async function pendingForSend(channel) {
+  const ch = channel || 'email';
+  // F3：extra=16:30 增量（只发新分派与未读沟通）；默认 email=08:30 全量
+  const { today, items } = await computeReminders(null, ch === 'extra' ? { onlyKinds: ['assign', 'comment'] } : undefined);
+  const sent = await getRows('reminders', `run_date=eq.${today}&channel=eq.${ch}&status=eq.sent&select=member_id`);
   const set = new Set(sent.map(r => String(r.member_id)));
   const isReal = e => !!e && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && !/@example\.com$/i.test(e);
   // excluded：今日有待提醒条目、但没进入发送清单的人及原因（供发信器/负责人排查“今天为什么 0 封”）。
@@ -833,7 +856,13 @@ async function pendingForSend() {
     if (!isReal(i.email)) excluded.push({ member_id: i.member_id, name: i.name, reason: i.email ? '邮箱格式无效或为示例地址' : '未填写邮箱' });
     else if (set.has(String(i.member_id))) excluded.push({ member_id: i.member_id, name: i.name, reason: '今日已发送并确认' });
   }
-  return { today, items: items.filter(i => isReal(i.email) && !set.has(String(i.member_id))), excluded };
+  // F6：最近一次成功发信（供诊断面板判断“今天是不是漏发了”）；不新增端点、不补发
+  let lastSent = null;
+  try {
+    const sr = await getRows('reminders', `channel=eq.${ch}&status=eq.sent&order=run_date.desc,created_at.desc&limit=1&select=run_date,created_at,member_id`);
+    lastSent = sr && sr.length ? { run_date: sr[0].run_date, created_at: sr[0].created_at, member_id: sr[0].member_id } : null;
+  } catch (e) { lastSent = null; }
+  return { today, items: items.filter(i => isReal(i.email) && !set.has(String(i.member_id))), excluded, last_sent: lastSent };
 }
 
 // ---- 静态 ----
@@ -983,7 +1012,30 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
     if (req.method === 'GET' && p === '/api/reminders/preview') return json(res, 200, await computeReminders(v));
-    if (req.method === 'GET' && p === '/api/pending') { if (!isBoss) return json(res, 403, { error: '仅负责人可取全量待发送' }); return json(res, 200, await pendingForSend()); }
+    // F5：上周工作周报（仅负责人；复用 assemble 的内存数据，不新增数据库查询）
+    if (req.method === 'GET' && p === '/api/report/weekly') {
+      if (!isBoss) return json(res, 403, { error: '仅负责人可看周报' });
+      const mine = await assemble();
+      const today = bjDate();
+      const wd = new Date(today + 'T00:00:00Z').getUTCDay();          // 0=周日
+      const backToMon = (wd + 6) % 7;                                   // 距本周一的天数
+      const thisMon = addDays(today, -backToMon);
+      const from = addDays(thisMon, -7), to = addDays(thisMon, -1);
+      const nextMon = thisMon, nextSun = addDays(thisMon, 6);
+      const dayOf = ts => (ts ? String(ts).slice(0, 10) : '');
+      const done = mine.tasks.filter(t => t.status === 'done' && dayOf(t.completed_at) >= from && dayOf(t.completed_at) <= to)
+        .map(t => ({ title: t.title, completed_at: t.completed_at }));
+      const open = mine.tasks.filter(t => t.status !== 'done');
+      const overdue = open.filter(t => t.due_date && t.due_date < today).map(t => ({ title: t.title, due_date: t.due_date }));
+      const dueNext = open.filter(t => t.due_date && t.due_date >= nextMon && t.due_date <= nextSun).map(t => ({ title: t.title, due_date: t.due_date }));
+      return json(res, 200, { from, to, done, overdue, due_next_week: dueNext, counts: { done: done.length, overdue: overdue.length, due_next_week: dueNext.length } });
+    }
+    if (req.method === 'GET' && p === '/api/pending') { if (!isBoss) return json(res, 403, { error: '仅负责人可取全量待发送' });
+      // F3：?channel=email|extra（默认 email）；非法值直接 400，避免写坏幂等键
+      const chRaw = new URL(req.url, 'http://x').searchParams.get('channel');
+      const ch = chRaw === null || chRaw === '' ? 'email' : chRaw;
+      if (!['email', 'extra'].includes(ch)) return json(res, 400, { error: 'channel 非法' });
+      return json(res, 200, await pendingForSend(ch)); }
     if (req.method === 'POST' && p === '/api/confirm') { if (!isBoss) return json(res, 403, { error: '仅负责人' }); const b = await readBody(req); const run_date = bjDate(); await post('reminders', [{ member_id: b.member_id, run_date, channel: b.channel || 'email', status: b.status || 'sent' }], { prefer: 'resolution=merge-duplicates' }); return json(res, 200, { ok: true }); }
     if (req.method === 'POST' && p === '/api/confirm/reset') {
       if (!isBoss) return json(res, 403, { error: '仅负责人可重置' });
@@ -1019,7 +1071,9 @@ const server = http.createServer(async (req, res) => {
         if (!lk.external) await lk.release();
       }
     }
-    if (req.method === 'POST' && p === '/api/member/add') { if (!isBoss) return json(res, 403, { error: '仅负责人可加人' }); const b = await readBody(req); if (!b.name) return json(res, 400, { error: 'name required' }); const code = b.code || ('CODE' + Math.floor(Math.random() * 1e6)); const m = (await post('members', [{ name: b.name, email: b.email || null, category: b.category || null, color: b.color || '#4f7cff', role: b.role || 'member', wechat_notify: !!b.wechat_notify, code: null, code_hash: hashPwd(code) }], { prefer: 'return=representation' }))[0]; if (!m || !m.id) return json(res, 500, { error: '成员创建失败' }); return json(res, 200, { ...m, code }); }
+    if (req.method === 'POST' && p === '/api/member/add') { if (!isBoss) return json(res, 403, { error: '仅负责人可加人' }); const b = await readBody(req); if (!b.name) return json(res, 400, { error: 'name required' }); const code = b.code || ('CODE' + Math.floor(Math.random() * 1e6));
+    // F8：微信通道暂未启用，字段保留但强制写 false，避免前端旧值或手工调用写入脏数据
+    const m = (await post('members', [{ name: b.name, email: b.email || null, category: b.category || null, color: b.color || '#4f7cff', role: b.role || 'member', wechat_notify: false, code: null, code_hash: hashPwd(code) }], { prefer: 'return=representation' }))[0]; if (!m || !m.id) return json(res, 500, { error: '成员创建失败' }); return json(res, 200, { ...m, code }); }
     if (req.method === 'POST' && p === '/api/task/add') {
       // 人人可发起：只涉本人直接发布；涉及他人转负责人审批；负责人始终直接发布。
       const b = await readBody(req);

@@ -476,6 +476,12 @@ select{width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:1
 .batchcell{display:flex;align-items:center;justify-content:center;flex:none;width:44px;min-height:44px;margin:-8px 2px -8px -8px;cursor:pointer}
 .batchck{width:22px;height:22px;margin:0;accent-color:var(--accent);cursor:pointer}
 @media (pointer:coarse){.batchck{width:26px;height:26px}}
+/* G2：骨架屏（首屏与刷新时占位，数据到达后由 render 覆盖） */
+.sk .sk-l{height:12px;border-radius:6px;margin:12px 0;background:linear-gradient(90deg,var(--surface2),#f0ebe0,var(--surface2));background-size:200% 100%;animation:sk 1.2s linear infinite}
+.sk .sk-l:first-child{margin-top:4px}
+.sk-l.w40{width:40%}.sk-l.w60{width:60%}.sk-l.w80{width:80%}
+@keyframes sk{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.sk .sk-l{animation:none}}
 .atask>.ttl{min-width:0}
 .sec{flex-wrap:wrap;row-gap:6px}
 .sec .sec-t{white-space:nowrap}
@@ -744,7 +750,7 @@ body.is-member #app .grid{max-width:880px;margin-left:0}
     <button type="button" class="mini danger" id="batchDel" onclick="batchDelete()">删除</button>
     <button type="button" class="mini ghost" onclick="exitBatch()">取消</button>
   </div>
-  <div id="app"><div class="empty">加载中…</div></div>
+  <div id="app"><div class="card sk"><div class="sk-l w40"></div><div class="sk-l w80"></div><div class="sk-l w60"></div></div><div class="card sk"><div class="sk-l w60"></div><div class="sk-l w80"></div><div class="sk-l w40"></div></div><div class="card sk"><div class="sk-l w40"></div><div class="sk-l w60"></div><div class="sk-l w80"></div></div></div>
   <button type="button" class="railopen" onclick="toggleRail()" aria-label="展开筛选面板">☰ 筛选</button>
 </main>
 <nav class="bottomnav" id="bottomnav">
@@ -848,7 +854,7 @@ body.is-member #app .grid{max-width:880px;margin-left:0}
   <label>个人邮箱（接收每日提醒）</label><input type="email" id="f_email" aria-label="个人邮箱（接收每日提醒）" placeholder="xxx@qq.com">
   <label>负责方向</label><input type="text" id="f_cat" aria-label="负责方向">
   <label>登录口令</label><input type="text" id="f_code" aria-label="登录口令" placeholder="交给本人用于登录；留空自动生成">
-  <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="f_wx" style="width:auto"> 接收微信汇总（负责人）</label>
+  <label style="display:flex;align-items:center;gap:6px;opacity:.55"><input type="checkbox" id="f_wx" style="width:auto" disabled> 接收微信汇总（暂未启用）</label>
   <div class="hint" id="memMsg" role="status" aria-live="polite"></div>
   </div>
   <div class="box-ft mfoot"><button type="button" onclick="closeBox('mMem')">取消</button><button class="pri" id="mem_save" onclick="saveMember()">保存</button></div>
@@ -917,7 +923,11 @@ function syncUI(){const boss=ROLE==='boss';btnAdd.style.display=boss?'inline-blo
 }
 function apprCount(){return (DATA&&DATA.approvals||[]).length}
 function refreshApprBtn(){const el=document.getElementById('btnAppr');if(!el)return;const ru=(DATA&&DATA.appr_result_unread)||0;if(ROLE==='boss'){const n=apprCount();el.innerHTML='<span class="lbl-l">待审批'+(n?('（'+n+'）'):'')+'</span><span class="lbl-s">审批</span><span class="apprn">'+(n||'')+'</span>';el.classList.remove('appr-unread');return}el.innerHTML='<span class="lbl-l">'+(ru>0?'<i class="urdot" aria-hidden="true"></i> 我的申请（新结果 '+ru+'）':'我的申请')+'</span><span class="lbl-s">申请</span><span class="apprn">'+(ru>0?ru:'')+'</span>';el.classList.toggle('appr-unread',ru>0)}
-function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;return api('/api/bootstrap').then(d=>{DATA=d;UNREAD_CMT=d.unread_comments||{};ASSIGN_UNREAD=d.assign_unread||{};ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();refreshApprBtn();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'<div style="margin-top:12px"><button type="button" class="mini" onclick="load()">重试</button></div></div>'})}
+function skeletonHTML(){const one='<div class="card sk" aria-hidden="true"><div class="sk-l w40"></div><div class="sk-l w80"></div><div class="sk-l w60"></div></div>';return one+one+one}
+function load(keepScroll){var y=keepScroll?(window.scrollY||0):null;
+  // G2：没有数据时先铺骨架屏，避免“加载中…”纯文字空屏（数据到达后由 render 覆盖）
+  if(!DATA){const a=document.getElementById('app');if(a)a.innerHTML=skeletonHTML()}
+  return api('/api/bootstrap').then(d=>{DATA=d;UNREAD_CMT=d.unread_comments||{};ASSIGN_UNREAD=d.assign_unread||{};ROLE=d.role;today.textContent=d.today;who.textContent=(d.role==='boss'?'负责人视图':'个人视图')+' · '+mName(d.me);syncUI();refreshApprBtn();render();var ns=needsSetup();setupBanner.style.display=ns?'flex':'none';if(ns&&!setupShown){setupShown=true;openSettings()}if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}).catch(e=>{app.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'<div style="margin-top:12px"><button type="button" class="mini" onclick="load()">重试</button></div></div>'})}
 // A5：断网/恢复提示；恢复时若没有打开的弹层则静默刷新（避免冲掉用户正在填的内容）
 window.addEventListener('offline',()=>toast('网络已断开'));
 window.addEventListener('online',()=>{toast('网络已恢复');if(!MODAL_STACK.length&&TOKEN)load(true)});
@@ -1211,11 +1221,15 @@ function renderAdmin(list){
   h+='<div class="sec" style="margin-top:24px"><span class="sec-t">成员管理</span><span class="tag">邮箱 / 口令 / 启用</span></div>';
   const activeN=DATA.members.filter(m=>m.active!==false).length;
   h+='<div class="atask"><div class="ttl">共 '+DATA.members.length+' 人（启用 '+activeN+' 人）</div><div class="a-ops"><button class="mini ghost" onclick="openMember()">+ 添加成员</button></div></div>';
-  DATA.members.forEach(m=>{const noE=!m.email||/@example\.com$/i.test(m.email);const off=m.active===false;h+=`<div class="amember"${off?' style="opacity:.8"':''}><div class="avatar" style="width:34px;height:34px;font-size:15px;background:${m.color}">${esc((m.name||'')[0])}</div><div class="info"><b>${esc(m.name)}</b> ${m.role==='boss'?'<span class="tag">负责人</span>':''}${off?'<span class="tag">已停用</span>':''}<div class="meta" style="font-size:12px;color:var(--mut)">${esc(m.category||'')} · ${noE?'<span style="color:var(--over)">邮箱未设置</span>':esc(m.email)}</div></div>${off?`<button class="mini ghost" onclick="reactivateMember(${m.id})">恢复启用</button>`:''}<button class="mini" onclick="openMemEdit(${m.id})">编辑</button></div>`});
+  DATA.members.forEach(m=>{const isEx=!!m.email&&/@example\.com$/i.test(m.email);const noE=!m.email;const off=m.active===false;
+    const mailTxt=isEx?'<span style="color:var(--over)">示例邮箱（收不到提醒）</span>':(m.email?esc(m.email):'<span style="color:var(--over)">邮箱未设置</span>');
+    h+=`<div class="amember"${off?' style="opacity:.8"':''}><div class="avatar" style="width:34px;height:34px;font-size:15px;background:${m.color}">${esc((m.name||'')[0])}</div><div class="info"><b>${esc(m.name)}</b> ${m.role==='boss'?'<span class="tag">负责人</span>':''}${off?'<span class="tag">已停用</span>':''}<div class="meta" style="font-size:12px;color:var(--mut)">${esc(m.category||'')} · ${mailTxt}</div></div>${off?`<button class="mini ghost" onclick="reactivateMember(${m.id})">恢复启用</button>`:''}<button class="mini" onclick="openMemEdit(${m.id})">编辑</button></div>`});
   h+='<div class="sec" style="margin-top:24px"><span class="sec-t">邮件提醒管理</span><span class="tag">仅负责人可见</span></div><div class="atask"><div class="a-main"><div class="ttl">每日提醒重发控制<div class="meta">正常每天 08:30 自动发信，当天每人只发一次。重置后再次运行发信脚本会给仍有未办事项的同事重发当天邮件，请谨慎操作。</div></div></div><div class="a-ops"><button type="button" class="mini danger" onclick="resetSent()">重置今日已发</button></div></div>';
+  // F7：今日提醒诊断（谁将收到、谁被跳过及原因、最近一次成功发信时间）——复用 /api/pending，不新增接口
+  h+='<div class="atask" style="margin-top:12px"><div class="a-main"><div class="ttl">今日提醒诊断<div class="meta">显示今天将发给谁、谁被跳过及原因，以及最近一次成功发信时间。</div></div></div><div class="a-ops"><button type="button" class="mini ghost" onclick="loadReminderDiag()">刷新</button></div></div><div id="remDiag"></div>';
   app.innerHTML=h;
-}
-function toggleAdminDone(){ADMIN_SHOW_DONE=!ADMIN_SHOW_DONE;render();softIn()}
+  loadReminderDiag();
+}function toggleAdminDone(){ADMIN_SHOW_DONE=!ADMIN_SHOW_DONE;render();softIn()}
 function taskBlock(t,ns,td,role,rest){const tg=taskDueTag(t,td);const rp=role?`<span class="pill p-role">${role}</span>`:'';const open=nodeOpenState(t.id,true);const ndone=ns.filter(n=>n.done).length;const all=t.nodes||[];const cnt=all.length!==ns.length?`节点 ${ndone}/${ns.length} · 全任务 ${all.filter(n=>n.done).length}/${all.length}`:`节点 ${ndone}/${ns.length}`;const body=ns.length?ns.map(n=>nodeRow(n,td,t)).join(''):'<li class="node-empty">该任务暂无具体节点 · 待细化分工</li>';const hint=rest&&rest.length?`<div class="resthint"><span>另有 ${rest.length} 个节点未勾选：${rest.slice(0,3).map(n=>'<b>'+esc(mName(n.member_id))+'</b>「'+esc(n.name)+'」').join('、')}${rest.length>3?' 等':''} · 全部勾选后自动归档</span>${ROLE==='boss'?`<button type="button" class="mini ghost restbtn" data-force-close="${t.id}" onclick="event.stopPropagation();forceCloseTask(${t.id})">直接完结</button>`:''}</div>`:'';return `<div class="task" data-task="${t.id}"><div class="taskhead"><div class="tt clkrow" role="button" tabindex="0" onclick="openDetail(${t.id})" onkeydown="rowKey(event,${t.id})"><span class="name">${priDot(t.priority)}${esc(t.title)}${cmtBadge(t)}<span class="chev">›</span></span><span class="tt-tags">${statusPill(t)}${lockPill(t)}${rp}${pendingBadgeFor(t)}${tg?`<span class="pill ${tg.c}">${tg.t}</span>`:''}</span>${taskMetaLine(t)}</div><span class="task-actions">${assignSlot(t)}<button type="button" class="foldbtn" data-node-task="${t.id}" aria-expanded="${open}" aria-label="${cnt}，点击${open?'收起':'展开'}" onclick="event.stopPropagation();toggleNodes(event,${t.id},true)"><span class="foldchev">▾</span>${cnt}</button></span></div><div class="nodes-wrap ${open?'':'collapsed'}" ${open?'':'inert aria-hidden="true"'}><ul class="nodes">${body}</ul></div>${hint}</div>`}
 function rowKey(e,id){if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openDetail(id)}}
 function nodeRow(n,td,t){const tg=nodeDueTag(n,t,td);const mine=(ROLE==='boss'||n.member_id===DATA.me);
@@ -1568,7 +1582,15 @@ function openBox(x,opts){const el=document.getElementById(x);if(!el)return;
   document.body.classList.add('modal-open');setBackgroundInert(true);
   if(!MODAL_HIST){try{history.pushState({qwModal:1},'');MODAL_HIST=true}catch(e){}}
   if(doFocus)requestAnimationFrame(()=>{if(modalTop()!==x)return;if(x==='mTask'){t_title.focus();return}if(x==='mSetup'){s_email.focus();return}if(x==='mMem'){f_name.focus();return}if(x==='mMemEdit'){me_email.focus();return}const f=el.querySelector('.box-bd input:not([type=hidden]):not([disabled]),.box-bd select:not([disabled]),.box-bd textarea:not([disabled]),.box-bd button:not([disabled]),a[href]')||el.querySelector('.box-hd button:not([disabled]),.box-ft button:not([disabled])');if(f&&f.getClientRects().length)f.focus();});
+  // G3：手机端底部弹层支持「在标题栏下滑关闭」（mTask 不绑定，防误触丢草稿；表单区下滑交给内部滚动）
+  try{if(window.matchMedia('(max-width:640px)').matches&&['mDetail','mMember','mFilter'].includes(x)){const box=el.querySelector('.box');if(box)bindSheetSwipe(box);}}catch(e){}
 }
+function bindSheetSwipe(box){const hd=box&&box.querySelector('.box-hd');if(!hd||hd.dataset.swipe)return;hd.dataset.swipe='1';let y0=0,t0=0,dy=0,act=false;
+  hd.addEventListener('touchstart',e=>{if(e.touches.length!==1)return;y0=e.touches[0].clientY;t0=Date.now();dy=0;act=true;box.style.transition='none'},{passive:true});
+  hd.addEventListener('touchmove',e=>{if(!act)return;dy=Math.max(0,e.touches[0].clientY-y0);box.style.transform='translateY('+dy+'px)'},{passive:true});
+  hd.addEventListener('touchend',()=>{if(!act)return;act=false;box.style.transition='';box.style.transform='';const dt=Math.max(1,Date.now()-t0);const v=dy/dt;
+    if(dy>80||(dy>30&&v>0.3)){const m=box.closest('.modal');if(m&&m.id)requestCloseModal(m.id)}});
+  hd.addEventListener('touchcancel',()=>{act=false;box.style.transition='';box.style.transform=''});}
 function closeBox(x){const el=document.getElementById(x);if(!el||!el.classList.contains('on')||el.classList.contains('closing'))return;if(x==='mTask')releaseTaskLock();
   MODAL_STACK=MODAL_STACK.filter(m=>m!==x);el.classList.add('closing');
   setTimeout(()=>{if(!el.classList.contains('closing'))return;el.classList.remove('on','closing');
@@ -1733,6 +1755,15 @@ let remCache=[];
 function openReminders(){openBox('mRem');remHint.textContent=ROLE==='boss'?'你是负责人：这里按人预览全员每天 08:30 将收到的邮件内容（含临期/逾期节点、未读沟通和超 24 小时待审申请），一人一天一封。':'这里是你本人今天需要跟进的事项（临期/逾期节点与未读沟通），与每天 08:30 发到你邮箱的提醒内容一致。';rlist.innerHTML='<div class="empty">计算中…</div>';remActions.style.display='none';api('/api/reminders/preview').then(d=>{remCache=d.items||[];if(!remCache.length){rlist.innerHTML='<div class="empty">今天没有需要提醒的事项 🎉</div>';return}rlist.innerHTML=remCache.map(i=>`<div class="rmt"><h4>${esc(i.name)} <span class="tag">${i.email?esc(i.email):'未填邮箱'}</span>${i.wechat_notify?'<span class="tag">+微信</span>':''}</h4><pre>${esc(i.content)}</pre></div>`).join('');remActions.style.display=ROLE==='boss'?'flex':'none'}).catch(e=>{rlist.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})}
 function copyReminders(){const txt=remCache.map(i=>`【${i.name} ${i.email||'无邮箱'}】\n${i.content}`).join('\n\n');navigator.clipboard.writeText(txt).then(()=>toast('催办清单已复制到剪贴板')).catch(()=>{const ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();let okc=false;try{okc=document.execCommand('copy')}catch(e){}ta.remove();toast(okc?'已复制到剪贴板':'复制失败，请长按文本手动复制')})}
 function resetSent(){askConfirm({title:'重置今日已发记录',body:'重置后，只要今天再次运行发信脚本，所有仍有未完成事项的同事（包括今天早上已经收到过的人）都会重新收到一封工作提醒邮件。',okText:'确定重置',danger:true}).then(ok=>{if(!ok)return;api('/api/confirm/reset',{method:'POST',body:'{}'}).then(()=>toast('已重置今日发送记录（需手动运行脚本才会重发）')).catch(showError)})}
+// F7：今日提醒诊断（复用 /api/pending；F6 的 last_sent 也在这里展示）——只读，不触发补发
+function loadReminderDiag(){const box=document.getElementById('remDiag');if(!box)return;box.innerHTML='<div class="empty">读取中…</div>';
+  api('/api/pending').then(d=>{const todayStr=d.today||'';const ls=d.last_sent;const rows=[];
+    rows.push('<div class="diag-row"><b>最近一次成功发信：</b>'+(ls?esc(ls.run_date)+'（'+esc(fmtTime(ls.created_at))+'）':'<span style="color:var(--over)">尚无成功发信记录</span>')+'</div>');
+    const now=new Date();if(ls&&ls.run_date<todayStr&&now.getHours()>=9)rows.push('<div class="diag-row" style="color:var(--over)">今天 08:30 的提醒未成功发出，请检查计划任务与登录状态</div>');
+    const items=d.items||[],ex=d.excluded||[];
+    if(items.length){rows.push('<div class="diag-row"><b>今天将发给（'+items.length+' 人）：</b>'+items.map(i=>esc(i.name)+'（'+(i.entries||[]).length+' 项）').join('、')+'</div>')}else{rows.push('<div class="diag-row">今天没有待发送项</div>')}
+    if(ex.length){rows.push('<div class="diag-row"><b>被跳过（'+ex.length+' 人）：</b>'+ex.map(i=>esc(i.name)+' — '+esc(i.reason)).join('；')+'</div>')}
+    box.innerHTML=rows.join('');}).catch(e=>{box.innerHTML='<div class="empty">读取失败：'+esc(e.message)+'</div>'})}
 /* V1.11 手机交互收尾 */
 function closeMoreMenu(){const m=document.getElementById('moreMenu');if(!m||m.hidden)return;m.hidden=true;const b=document.getElementById('btnMore');if(b)b.setAttribute('aria-expanded','false')}
 function toggleMoreMenu(e){if(e)e.stopPropagation();const m=document.getElementById('moreMenu');if(!m)return;if(!m.hidden){closeMoreMenu();return}const mw=document.getElementById('mmWho');if(mw&&DATA)mw.textContent=(ROLE==='boss'?'负责人视图':'个人视图')+' · '+mName(DATA.me);const hd=document.getElementById('hd');m.style.top=((hd?hd.getBoundingClientRect().bottom:96)+6)+'px';m.hidden=false;const b=document.getElementById('btnMore');if(b)b.setAttribute('aria-expanded','true')}

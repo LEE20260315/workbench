@@ -99,18 +99,23 @@ function applyOrderLimit(rows, params) {
   let out = rows;
   const order = params.get('order');
   if (order) {
-    const parts = order.split('.');
-    const field = parts[0];
-    const dir = (parts[1] || 'asc').toLowerCase();
-    const nullsLast = order.includes('nullslast');
+    // 支持 PostgREST 的多列排序：run_date.desc,created_at.desc（此前只取第一列，与线上行为不一致）
+    const keys = order.split(',').map(s => s.trim()).filter(Boolean).map(s => {
+      const parts = s.split('.');
+      return { field: parts[0], dir: (parts[1] || 'asc').toLowerCase().startsWith('desc') ? 'desc' : 'asc' };
+    });
     out = [...out].sort((a, b) => {
-      const x = a[field], y = b[field];
-      if (x == null && y == null) return 0;
-      if (x == null) return nullsLast ? 1 : -1;
-      if (y == null) return nullsLast ? -1 : 1;
-      if (typeof x === 'number' && typeof y === 'number') return dir === 'desc' ? y - x : x - y;
-      const xs = String(x), ys = String(y);
-      return xs === ys ? 0 : (dir === 'desc' ? (xs < ys ? 1 : -1) : (xs < ys ? -1 : 1));
+      for (const k of keys) {
+        const x = a[k.field], y = b[k.field];
+        if (x == null && y == null) continue;
+        if (x == null) return 1;
+        if (y == null) return -1;
+        const c = (typeof x === 'number' && typeof y === 'number')
+          ? (x === y ? 0 : (k.dir === 'desc' ? y - x : x - y))
+          : (String(x) === String(y) ? 0 : (k.dir === 'desc' ? (String(x) < String(y) ? 1 : -1) : (String(x) < String(y) ? -1 : 1)));
+        if (c) return c;
+      }
+      return 0;
     });
   }
   const limit = params.get('limit');
@@ -1414,8 +1419,161 @@ async function main() {
       }
       return '吊销记录持久化到 settings；重启后的新进程仍返回 401';
     });
+    await test('SRV-37', 'F1 任务级今天/明天截止进提醒：主办人收到、后天不发、已完成不发、待完结不发、非主办人不收到', async () => {
+      const today = bjDate();
+      const mk = async (title, due, owners = [2]) => (await api('POST', '/api/task/add', { token: ctx.boss, body: { title, owners, due_date: due } })).data.task_id;
+      const tToday = await mk('QA37-今天', today);
+      const tTom = await mk('QA37-明天', addDays(today, 1));
+      const tPlus2 = await mk('QA37-后天', addDays(today, 2));
+      const tOver = await mk('QA37-逾期', addDays(today, -1));
+      const tDone = await mk('QA37-已完成', today);
+      const dt = db.tasks.find(t => +t.id === +tDone); dt.status = 'done'; dt.completed_at = new Date().toISOString();
+      const z = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      eq(z.status, 200, '成员可看自己的提醒预览');
+      const zi = (z.data.items || []).find(i => +i.member_id === 2);
+      ok(!!zi, '张三有提醒条目');
+      const byTitle = t => (zi.entries || []).filter(e => e.type === 'task' && e.task === t).map(e => e.tag);
+      eq(byTitle('QA37-今天').join(','), '整体今天截止', '今天截止 → 整体今天截止');
+      eq(byTitle('QA37-明天').join(','), '整体明天截止', '明天截止 → 整体明天截止');
+      eq(byTitle('QA37-后天').length, 0, '后天截止不发');
+      eq(byTitle('QA37-逾期').join(','), '整体已逾期1天', '逾期仍按原口径');
+      eq(byTitle('QA37-已完成').length, 0, '已完成不发');
+      ok(zi.content.includes('整体今天截止'), '正文含任务级文案');
+      // 待完结（有 pending complete 申请）不发：用真实流程——张三勾完自己的唯一节点，任务涉他人 → 自动提交完结申请
+      const collab = (await api('POST', '/api/task/add', { token: ctx.boss, body: { title: 'QA37-待完结', owners: [2], collaborators: [3], due_date: today, nodes: [{ name: '张三节点', member_id: 2, due_date: today }] } })).data.task_id;
+      const zb = await api('GET', '/api/bootstrap', { token: ctx.zhang });
+      const cnode = (zb.data.tasks.find(t => +t.id === +collab) || { nodes: [] }).nodes[0];
+      ok(!!cnode, '待完结任务节点已建立');
+      const tog = await api('POST', '/api/node/toggle', { token: ctx.zhang, body: { id: cnode.id, done: true } });
+      eq(tog.status, 200, '张三勾完节点');
+      ok(!!tog.data.pending, '涉他人任务完结转审批：' + JSON.stringify(tog.data));
+      const z2 = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      const zi2 = (z2.data.items || []).find(i => +i.member_id === 2);
+      ok(!((zi2 && zi2.entries) || []).some(e => e.type === 'task' && e.task === 'QA37-待完结'), '待完结任务不发任务级条目');
+      await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: collab } });
+      const li = await api('GET', '/api/reminders/preview', { token: ctx.li });
+      ok(!((li.data.items || []).some(i => (i.entries || []).some(e => e.type === 'task' && String(e.task).startsWith('QA37-')))), '非主办人（李四）不收到任务级条目');
+      for (const id of [tToday, tTom, tPlus2, tOver, tDone]) await api('POST', '/api/task/delete', { token: ctx.boss, body: { id } });
+      return '今天/明天截止进提醒并区分文案；后天/已完成/待完结不发；逾期口径不变；非主办人不下发';
+    });
+
+    await test('SRV-38', 'F2 逾期≥3天升级条目只发负责人：含逾期3天、不含2天、成员收不到、文案独立不污染24h审批', async () => {
+      const today = bjDate();
+      const mk = async (title, due) => (await api('POST', '/api/task/add', { token: ctx.boss, body: { title, owners: [2], due_date: due } })).data.task_id;
+      const t3 = await mk('QA38-逾期3天', addDays(today, -3));
+      const t2 = await mk('QA38-逾期2天', addDays(today, -2));
+      const b = await api('GET', '/api/reminders/preview', { token: ctx.boss });
+      const bi = (b.data.items || []).find(i => +i.member_id === 1);
+      ok(!!bi, '负责人有条目');
+      const esc = (bi.entries || []).find(e => e.type === 'escalate');
+      ok(!!esc, '负责人收到 escalate 条目：' + JSON.stringify((bi.entries || []).map(e => e.type)));
+      ok(esc.tag === '已超3天' && esc.count >= 1, 'tag/count 正确');
+      ok(esc.titles.some(x => x.includes('QA38-逾期3天')), '含逾期3天');
+      ok(!esc.titles.some(x => x.includes('QA38-逾期2天')), '不含逾期2天');
+      ok(bi.content.includes('逾期超过 3 天') && bi.content.includes('项逾期超过 3 天'), '正文文案：N 项逾期超过 3 天');
+      const z = await api('GET', '/api/reminders/preview', { token: ctx.zhang });
+      ok(!((z.data.items || []).some(i => (i.entries || []).some(e => e.type === 'escalate'))), '成员收不到升级项');
+      ok(!((z.data.items || []).some(i => (i.entries || []).some(e => e.type === 'approval'))), '成员收不到审批项');
+      for (const id of [t3, t2]) await api('POST', '/api/task/delete', { token: ctx.boss, body: { id } });
+      return '负责人含逾期3天/不含2天、成员无升级项、文案独立';
+    });
+
+    await test('SRV-39', 'F3 16:30 增量：channel=extra 只含未读沟通与新分派、email 全量不变、非法 channel 400', async () => {
+      const today = bjDate();
+      const add = await api('POST', '/api/task/add', { token: ctx.boss, body: { title: 'QA39-增量', owners: [2], due_date: today, nodes: [{ name: '节点A', member_id: 2, due_date: today }] } });
+      const tid = add.data.task_id;
+      await api('POST', '/api/comment', { token: ctx.boss, body: { task_id: tid, body: '请补报价' } });
+      const extra = await api('GET', '/api/pending?channel=extra', { token: ctx.boss });
+      eq(extra.status, 200, 'extra 可取');
+      const ex = (extra.data.items || []).find(i => +i.member_id === 2);
+      ok(!!ex, 'extra 含张三');
+      ok((ex.entries || []).length >= 1, 'extra 有条目');
+      ok((ex.entries || []).every(e => e.type === 'comment' || (e.type === 'node' && e.tag === '新分派待处理')), 'extra 只含未读沟通/新分派：' + JSON.stringify((ex.entries || []).map(e => e.type + ':' + e.tag)));
+      ok((ex.entries || []).some(e => e.type === 'comment' && e.task === 'QA39-增量'), '含该未读沟通');
+      const email = await api('GET', '/api/pending', { token: ctx.boss });
+      eq(email.status, 200, '默认 email 可取');
+      ok((email.data.items || []).length >= (extra.data.items || []).length, 'email 条目数不少于 extra');
+      eq((await api('GET', '/api/pending?channel=wx', { token: ctx.boss })).status, 400, '非法 channel 400');
+      await api('POST', '/api/task/delete', { token: ctx.boss, body: { id: tid } });
+      return 'extra 仅未读沟通/新分派；email 全量不少于 extra；非法 channel 400';
+    });
+
+    await test('SRV-40', 'F5 周报接口：上周一至上周日口径、本周完成不计、逾期与本周到期分组、非负责人 403', async () => {
+      const today = bjDate();
+      const wd = new Date(today + 'T00:00:00Z').getUTCDay();
+      const thisMon = addDays(today, -((wd + 6) % 7));
+      const lastMon = addDays(thisMon, -7), lastSun = addDays(thisMon, -1);
+      const mk = async (title, due) => (await api('POST', '/api/task/add', { token: ctx.boss, body: { title, owners: [2], due_date: due } })).data.task_id;
+      const tLast = await mk('QA40-上周完成', lastMon);
+      const tThis = await mk('QA40-本周完成', today);
+      const tOver = await mk('QA40-逾期', addDays(today, -1));
+      const tNext = await mk('QA40-本周到期', addDays(thisMon, 3) > today ? addDays(today, 2) : addDays(today, 1));
+      const setDone = (id, ts) => { const t = db.tasks.find(x => +x.id === +id); t.status = 'done'; t.completed_at = ts; };
+      setDone(tLast, lastMon + 'T10:00:00+08:00');
+      setDone(tThis, thisMon + 'T10:00:00+08:00');
+      const r = await api('GET', '/api/report/weekly', { token: ctx.boss });
+      eq(r.status, 200, '负责人可取周报');
+      eq(r.data.from, lastMon, 'from=上周一');
+      eq(r.data.to, lastSun, 'to=上周日');
+      const titles = k => (r.data[k] || []).map(x => x.title);
+      ok(titles('done').includes('QA40-上周完成'), '上周一完成计入');
+      ok(!titles('done').includes('QA40-本周完成'), '本周完成不计入');
+      ok(titles('overdue').includes('QA40-逾期'), '逾期分组');
+      ok(titles('due_next_week').includes('QA40-本周到期'), '本周到期分组');
+      eq(r.data.counts.done, titles('done').length, 'counts.done 一致');
+      eq((await api('GET', '/api/report/weekly', { token: ctx.zhang })).status, 403, '成员 403');
+      for (const id of [tLast, tThis, tOver, tNext]) await api('POST', '/api/task/delete', { token: ctx.boss, body: { id } });
+      return `区间 ${lastMon}~${lastSun}；上周完成计入、本周不计；逾期/本周到期分组正确；成员 403`;
+    });
+
+    await test('SRV-41', 'F6/F7 诊断口径：last_sent 取最新 sent、无记录为 null；excluded 三种原因与真实邮箱过滤一致', async () => {
+      const today = bjDate();
+      db.reminders = [];
+      let r = await api('GET', '/api/pending', { token: ctx.boss });
+      eq(r.status, 200, '取 pending');
+      ok(r.data.last_sent === null, '无 sent 记录 → last_sent=null');
+      db.reminders.push({ id: 8101, member_id: 1, run_date: addDays(today, -1), channel: 'email', status: 'sent', created_at: addDays(today, -1) + 'T08:31:00+08:00' });
+      db.reminders.push({ id: 8102, member_id: 1, run_date: today, channel: 'email', status: 'sent', created_at: today + 'T08:31:30+08:00' });
+      db.reminders.push({ id: 8103, member_id: 2, run_date: addDays(today, -3), channel: 'email', status: 'sent', created_at: addDays(today, -3) + 'T08:31:00+08:00' });
+      r = await api('GET', '/api/pending', { token: ctx.boss });
+      ok(r.data.last_sent && r.data.last_sent.run_date === today, 'last_sent 取最新日期：' + JSON.stringify(r.data.last_sent));
+      db.reminders = db.reminders.filter(x => x.run_date !== today);
+      r = await api('GET', '/api/pending', { token: ctx.boss });
+      ok(r.data.last_sent && r.data.last_sent.run_date === addDays(today, -1), '删掉今天记录后取昨天');
+      // excluded：李四=示例邮箱、赵六=未填邮箱，均应有待办条目但被跳过
+      const mk = async (title, owner) => (await api('POST', '/api/task/add', { token: ctx.boss, body: { title, owners: [owner], due_date: today, nodes: [{ name: 'n', member_id: owner, due_date: today }] } })).data.task_id;
+      const tLi = await mk('QA41-示例邮箱', 3);
+      const tZhao = await mk('QA41-无邮箱', 5);
+      db.members.find(m => +m.id === 5).email = null;
+      db.reminders = db.reminders.filter(x => x.status !== 'sent' || x.member_id !== 2);
+      r = await api('GET', '/api/pending', { token: ctx.boss });
+      const ex = r.data.excluded || [];
+      const exLi = ex.find(x => +x.member_id === 3), exZhao = ex.find(x => +x.member_id === 5);
+      ok(exLi && exLi.reason === '邮箱格式无效或为示例地址', '示例邮箱原因：' + JSON.stringify(exLi));
+      ok(exZhao && exZhao.reason === '未填写邮箱', '未填邮箱原因：' + JSON.stringify(exZhao));
+      // 今日已发 → 第三种原因
+      db.reminders.push({ id: 8110, member_id: 4, run_date: today, channel: 'email', status: 'sent', created_at: today + 'T08:31:00+08:00' });
+      const tWang = await mk('QA41-已发', 4);
+      r = await api('GET', '/api/pending', { token: ctx.boss });
+      const exW = (r.data.excluded || []).find(x => +x.member_id === 4);
+      ok(exW && exW.reason === '今日已发送并确认', '已发原因：' + JSON.stringify(exW));
+      for (const id of [tLi, tZhao, tWang]) await api('POST', '/api/task/delete', { token: ctx.boss, body: { id } });
+      db.reminders = [];
+      return 'last_sent 最新优先/可为 null；excluded 三种原因与真实邮箱过滤一致';
+    });
+
+    await test('SRV-42', 'F8 微信通道禁用：/api/member/add 忽略传入 wechat_notify，一律入库 false', async () => {
+      const r = await api('POST', '/api/member/add', { token: ctx.boss, body: { name: 'QA42-微信关闭', email: 'qa42@test.local', wechat_notify: true } });
+      eq(r.status, 200, '加人成功');
+      eq(r.data.wechat_notify, false, '响应里 wechat_notify=false');
+      const row = db.members.find(m => m.name === 'QA42-微信关闭');
+      ok(!!row && row.wechat_notify === false, '数据库里同样为 false');
+      const boot = await api('GET', '/api/bootstrap', { token: ctx.boss });
+      eq((boot.data.members.find(m => m.name === 'QA42-微信关闭') || {}).wechat_notify, false, 'bootstrap 读回仍为 false');
+      db.members = db.members.filter(m => m.name !== 'QA42-微信关闭');
+      return '传 true 也入库 false（字段保留、通道禁用），读回一致';
+    });
   } finally {
-    child.kill();
     await new Promise(resolve => mock.close(() => resolve()));
   }
 
